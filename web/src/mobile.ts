@@ -60,6 +60,10 @@ const el = {
 const SIGNAL_CIRC = 2 * Math.PI * 42;
 
 let session: { deviceId: string; token: string } | null = null;
+const DEVICE_UID_KEY = 'wifiscope-mobile-device-uid';
+const AUTOJOIN_KEY = 'wifiscope-mobile-autojoin';
+/** 手机唯一识别码：localStorage 为主、Cookie 兜底，刷新/重开浏览器保持不变 */
+let deviceUid = '';
 let selfName = '';
 let selfX = 0;
 let selfZ = 0;
@@ -96,12 +100,92 @@ function setConn(ok: boolean, text?: string) {
 }
 
 // ---------------------------------------------------------------------------
-// 加入 / 退出
+// 唯一识别码 / 加入 / 退出
 // ---------------------------------------------------------------------------
+
+function isValidUid(v: string): boolean {
+  return /^[A-Za-z0-9_.-]{6,96}$/.test(v);
+}
+
+function readCookie(name: string): string {
+  try {
+    const hit = document.cookie
+      .split(';')
+      .map((s) => s.trim())
+      .find((s) => s.startsWith(`${name}=`));
+    return hit ? decodeURIComponent(hit.slice(name.length + 1)) : '';
+  } catch {
+    return '';
+  }
+}
+
+function genUid(): string {
+  try {
+    if (typeof crypto.randomUUID === 'function') return crypto.randomUUID().toLowerCase();
+  } catch {
+    /* 非安全上下文可能不支持 randomUUID */
+  }
+  try {
+    if (typeof crypto.getRandomValues === 'function') {
+      const buf = new Uint8Array(16);
+      crypto.getRandomValues(buf);
+      const hex = [...buf].map((b) => b.toString(16).padStart(2, '0')).join('');
+      return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+    }
+  } catch {
+    /* 忽略，走时间戳兜底 */
+  }
+  const rnd = () => Math.random().toString(36).slice(2, 10);
+  return `m-${Date.now().toString(36)}-${rnd()}${rnd()}`;
+}
+
+function loadOrCreateDeviceUid(): string {
+  let uid = '';
+  try {
+    uid = localStorage.getItem(DEVICE_UID_KEY) ?? '';
+  } catch {
+    uid = '';
+  }
+  if (!isValidUid(uid)) uid = readCookie(DEVICE_UID_KEY);
+  if (!isValidUid(uid)) uid = genUid();
+  persistDeviceUid(uid);
+  return uid;
+}
+
+function persistDeviceUid(uid: string) {
+  if (!isValidUid(uid)) return;
+  deviceUid = uid;
+  try {
+    localStorage.setItem(DEVICE_UID_KEY, uid);
+  } catch {
+    /* 忽略隐私模式存储失败 */
+  }
+  try {
+    document.cookie = `${DEVICE_UID_KEY}=${encodeURIComponent(uid)}; max-age=31536000; path=/; SameSite=Lax`;
+  } catch {
+    /* 忽略 Cookie 写入失败 */
+  }
+}
+
+function setAutoJoin(on: boolean) {
+  try {
+    if (on) localStorage.setItem(AUTOJOIN_KEY, '1');
+    else localStorage.removeItem(AUTOJOIN_KEY);
+  } catch {
+    /* 忽略 */
+  }
+}
+
+function shortUid(uid?: string | null): string {
+  if (!uid) return '—';
+  const clean = uid.replace(/-/g, '');
+  return clean.slice(-6).toUpperCase();
+}
 
 async function join() {
   if (session) return;
   const name = el.nameInput.value.trim() || `手机节点 ${Math.floor(Math.random() * 90 + 10)}`;
+  if (!deviceUid) deviceUid = loadOrCreateDeviceUid();
   el.joinBtn.disabled = true;
   el.joinTip.classList.remove('err');
   el.joinTip.textContent = '正在加入协同建图…';
@@ -109,11 +193,18 @@ async function join() {
     const res = await fetch('/api/mobile/join', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name }),
+      body: JSON.stringify({ name, deviceUid }),
     });
     if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
-    const data = (await res.json()) as { deviceId: string; token: string; node: DeviceNode };
+    const data = (await res.json()) as {
+      deviceId: string;
+      token: string;
+      node: DeviceNode;
+      deviceUid?: string;
+      rejoined?: boolean;
+    };
     session = { deviceId: data.deviceId, token: data.token };
+    if (data.deviceUid) persistDeviceUid(data.deviceUid);
     selfName = data.node.name;
     selfX = data.node.x;
     selfZ = data.node.z;
@@ -125,6 +216,7 @@ async function join() {
     } catch {
       /* 忽略隐私模式存储失败 */
     }
+    setAutoJoin(true);
     el.joinView.classList.add('hidden');
     el.mainView.classList.remove('hidden');
     sampling = true;
@@ -138,7 +230,7 @@ async function join() {
     void pollState();
     forceNextDown = true;
     void runSampleLoop();
-    setConn(true, '采样中');
+    setConn(true, data.rejoined ? `已恢复 · 唯一码 ${shortUid(deviceUid)}` : `采样中 · 唯一码 ${shortUid(deviceUid)}`);
   } catch (err) {
     el.joinTip.classList.add('err');
     el.joinTip.textContent = `加入失败：${
@@ -152,6 +244,7 @@ async function join() {
 function handleLost(reason: string) {
   stopPolling();
   session = null;
+  setAutoJoin(false);
   sampling = false;
   latestSnap = null;
   latestField = null;
@@ -168,6 +261,7 @@ async function leave() {
   sampling = false;
   stopPolling();
   session = null;
+  setAutoJoin(false);
   latestSnap = null;
   latestField = null;
   if (old) {
@@ -464,7 +558,9 @@ function renderRoster() {
       const val = n.dbm !== null ? `${n.dbm.toFixed(0)} ${n.native ? 'dBm' : '等效'}` : '—';
       const meta = `${n.kind === 'pc' ? '本机 PC · 原生 RSSI' : isSelf ? '我 · 手机代理' : '手机代理'} · (${n.x.toFixed(
         1,
-      )}, ${n.z.toFixed(1)}) m · ${n.sampleCount} 次`;
+      )}, ${n.z.toFixed(1)}) m · ${n.sampleCount} 次${
+        n.kind === 'mobile' ? ` · 码 ${shortUid(n.deviceUid ?? (isSelf ? deviceUid : null))}` : ''
+      }`;
       return `<div class="m-roster-row${isSelf ? ' self' : ''}${n.online ? '' : ' offline'}" style="--c:${escapeHtml(
         n.color,
       )}">
@@ -818,16 +914,22 @@ function bindEvents() {
 
 function init() {
   let savedName = '';
+  let autoJoin = false;
   try {
     savedName = localStorage.getItem('wifiscope-mobile-name') ?? '';
+    autoJoin = localStorage.getItem(AUTOJOIN_KEY) === '1';
   } catch {
     savedName = '';
+    autoJoin = false;
   }
+  deviceUid = loadOrCreateDeviceUid();
   el.nameInput.value = savedName || `手机节点 ${Math.floor(Math.random() * 90 + 10)}`;
   el.mapHint.textContent =
     '拖动白色圆点或直接点击地图移动你的位置；每移动一步都会自动重新采样，PC 端 3D 场同步更新。';
   bindEvents();
   setConn(false, '未加入');
+  // 刷新页面后自动用同一唯一识别码恢复为同一台手机（不新增节点）
+  if (autoJoin && savedName) void join();
 }
 
 init();

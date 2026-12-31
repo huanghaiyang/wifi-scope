@@ -120,6 +120,9 @@ pub struct DeviceNode {
     pub down_mbps: Option<f32>,
     /// 手机浏览器 HTTP 探测网关的 RTT（近似估算手机→AP 无线段用）
     pub gateway_rtt_ms: Option<f32>,
+    /// 手机端持久化的唯一识别码（刷新页面 / 重开浏览器保持同一节点）
+    #[serde(default)]
+    pub device_uid: Option<String>,
 }
 
 /// 网关与 PC↔网关的近似时延探测（用于 手机/网关/电脑 三角定位）

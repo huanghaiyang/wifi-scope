@@ -49,6 +49,9 @@ async fn post_action(
 #[derive(Debug, Deserialize)]
 struct JoinReq {
     name: Option<String>,
+    /// 手机端持久化的唯一识别码（camelCase: deviceUid）
+    #[serde(default, rename = "deviceUid", alias = "device_uid")]
+    device_uid: Option<String>,
 }
 
 async fn mobile_join(
@@ -56,12 +59,14 @@ async fn mobile_join(
     Json(req): Json<JoinReq>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let info = state
-        .mobile_join(req.name)
+        .mobile_join(req.name, req.device_uid)
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
     Ok(Json(json!({
         "deviceId": info.device_id,
         "token": info.token,
         "node": info.node,
+        "deviceUid": info.device_uid,
+        "rejoined": info.rejoined,
     })))
 }
 

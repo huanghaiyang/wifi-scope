@@ -40,6 +40,8 @@ pub struct MobileJoinInfo {
     pub device_id: String,
     pub token: String,
     pub node: DeviceNode,
+    pub device_uid: String,
+    pub rejoined: bool,
 }
 
 struct Core {
@@ -313,6 +315,7 @@ impl AppState {
             jitter_ms: None,
             down_mbps: None,
             gateway_rtt_ms: None,
+            device_uid: None,
         };
         let gateway_ip = discover_gateway();
         let gateway_pc_rtt_ms = gateway_ip.as_deref().and_then(ping_gateway_ms);
@@ -576,11 +579,54 @@ impl AppState {
     }
 
     /// 手机浏览器加入协同建图：分配节点 ID / token / 初始站位（环形分布在原点周围）。
-    pub fn mobile_join(&self, name: Option<String>) -> Result<MobileJoinInfo, String> {
+    ///
+    /// 手机端会持久化一个 `device_uid`（唯一识别码）并在每次加入时携带；
+    /// 若已存在相同 `device_uid` 的在线/离线手机节点，则复用该节点（同一 `deviceId`、
+    /// 保留历史采样、位置与颜色），仅刷新名称、在线时间与 token，避免刷新页面被识别成新手机。
+    pub fn mobile_join(
+        &self,
+        name: Option<String>,
+        device_uid: Option<String>,
+    ) -> Result<MobileJoinInfo, String> {
         let mut core = match self.inner.core.lock() {
             Ok(g) => g,
             Err(p) => p.into_inner(),
         };
+        let uid = clean_device_uid(device_uid.as_deref()).unwrap_or_else(|| {
+            format!("srv-{:x}-{:x}", now_ms(), core.next_mobile_idx as u64 + core.revision)
+        });
+        let clean_name = clean_mobile_name(name.as_deref());
+
+        // 1) 同一手机唯一识别码 → 复用既有节点（刷新页面不新增手机）
+        if let Some(pos) = core
+            .nodes
+            .iter()
+            .position(|n| n.kind == "mobile" && n.device_uid.as_deref() == Some(uid.as_str()))
+        {
+            let now = now_ms();
+            let seq = core.next_sample_id + core.revision + 7919;
+            let (device_id, token, node) = {
+                let n = &mut core.nodes[pos];
+                if let Some(c) = clean_name {
+                    n.name = c;
+                }
+                n.online = true;
+                n.last_seen_ms = now;
+                let token = format!("{:x}-{:x}-{:x}", now, pos, seq);
+                (n.id.clone(), token, n.clone())
+            };
+            core.tokens.insert(device_id.clone(), token.clone());
+            core.revision += 1;
+            return Ok(MobileJoinInfo {
+                device_id,
+                token,
+                node,
+                device_uid: uid,
+                rejoined: true,
+            });
+        }
+
+        // 2) 全新手机：检查上限后分配新节点
         let mobiles = core.nodes.iter().filter(|n| n.kind == "mobile").count();
         if mobiles >= MAX_MOBILE_NODES {
             return Err(format!("协同节点已达上限（{MAX_MOBILE_NODES} 台）"));
@@ -596,11 +642,7 @@ impl AppState {
                 let angle = idx as f32 * 2.399_963 + 0.7;
                 let x = (ring * angle.cos() * 10.0).round() / 10.0;
                 let z = (ring * angle.sin() * 10.0).round() / 10.0;
-                let clean = name
-                    .as_deref()
-                    .map(|s| s.trim().chars().take(18).collect::<String>())
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| format!("手机节点 {}", idx + 1));
+                let clean = clean_name.unwrap_or_else(|| format!("手机节点 {}", idx + 1));
                 let node = DeviceNode {
                     id: cand.clone(),
                     name: clean,
@@ -617,6 +659,7 @@ impl AppState {
                     jitter_ms: None,
                     down_mbps: None,
                     gateway_rtt_ms: None,
+                    device_uid: Some(uid.clone()),
                 };
                 let token = format!("{:x}-{:x}-{:x}", now, idx, core.next_sample_id + 7919);
                 core.tokens.insert(cand.clone(), token.clone());
@@ -626,6 +669,8 @@ impl AppState {
                     device_id: cand,
                     token,
                     node,
+                    device_uid: uid,
+                    rejoined: false,
                 });
             }
         }
@@ -722,6 +767,24 @@ fn normalize_build_mode(mode: Option<&str>) -> String {
         Some(m) if m == "collab" => "collab".to_string(),
         _ => "multi_ap".to_string(),
     }
+}
+
+/// 规范化手机唯一识别码：6–96 位 ASCII 字母数字及 `- _ .`，非法或缺失时返回 None（由服务端兜底生成）。
+fn clean_device_uid(raw: Option<&str>) -> Option<String> {
+    let s = raw?.trim();
+    if (6..=96).contains(&s.len())
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+    {
+        Some(s.to_string())
+    } else {
+        None
+    }
+}
+
+fn clean_mobile_name(raw: Option<&str>) -> Option<String> {
+    raw.map(|s| s.trim().chars().take(18).collect::<String>())
+        .filter(|s| !s.is_empty())
 }
 
 fn set_bool(slot: &mut bool, value: bool) -> bool {
@@ -1061,7 +1124,7 @@ mod tests {
     fn mobile_join_and_proxy_sample_builds_collaborative_field() {
         let state = quiet_state("mobile");
         state.set_server_addr(47821, vec!["192.168.1.5".into()]);
-        let info = state.mobile_join(Some("Pixel 9".into())).unwrap();
+        let info = state.mobile_join(Some("Pixel 9".into()), None).unwrap();
         assert_eq!(info.device_id, "m0");
         assert_eq!(info.node.kind, "mobile");
         let snap = state.snapshot();
@@ -1087,6 +1150,50 @@ mod tests {
 
         let weak = proxy_dbm(180.0, 40.0, 1.0);
         assert!(weak < s.dbm - 20.0);
+    }
+
+    #[test]
+    fn mobile_refresh_with_same_uid_reuses_same_phone_node() {
+        let state = quiet_state("mobile-uid");
+        let a = state
+            .mobile_join(Some("客厅手机".into()), Some("550e8400-e29b-41d4-a716-446655440000".into()))
+            .unwrap();
+        assert!(!a.rejoined);
+        assert_eq!(a.device_id, "m0");
+        assert_eq!(a.device_uid, "550e8400-e29b-41d4-a716-446655440000");
+        let snap1 = state
+            .mobile_sample(&a.device_id, &a.token, 5.0, 2.0, 8.0, 1.0, 80.0, None)
+            .unwrap();
+        assert_eq!(snap1.nodes.iter().filter(|n| n.kind == "mobile").count(), 1);
+
+        // 刷新页面：同一个唯一识别码再次 join → 复用 m0，刷新 token，保留采样与位置
+        let b = state
+            .mobile_join(Some("客厅手机".into()), Some("550e8400-e29b-41d4-a716-446655440000".into()))
+            .unwrap();
+        assert!(b.rejoined);
+        assert_eq!(b.device_id, "m0");
+        assert_ne!(b.token, a.token);
+        let snap2 = state.snapshot();
+        assert_eq!(snap2.nodes.iter().filter(|n| n.kind == "mobile").count(), 1);
+        assert_eq!(snap2.mobile_count, 1);
+        let m0 = snap2.nodes.iter().find(|n| n.id == "m0").unwrap();
+        assert_eq!(m0.sample_count, 1);
+        assert_eq!(m0.x, 5.0);
+        // 旧 token 失效，新 token 可继续采样
+        assert!(state
+            .mobile_sample(&a.device_id, &a.token, 5.0, 2.0, 8.0, 1.0, 80.0, None)
+            .is_err());
+        assert!(state
+            .mobile_sample(&b.device_id, &b.token, 5.0, 2.0, 8.0, 1.0, 80.0, None)
+            .is_ok());
+
+        // 另一台手机携带不同唯一识别码 → 分配新节点 m1
+        let c = state
+            .mobile_join(Some("卧室手机".into()), Some("6ba7b810-9dad-11d1-80b4-00c04fd430c8".into()))
+            .unwrap();
+        assert!(!c.rejoined);
+        assert_eq!(c.device_id, "m1");
+        assert_eq!(state.snapshot().nodes.iter().filter(|n| n.kind == "mobile").count(), 2);
     }
 
     #[test]

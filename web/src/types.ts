@@ -59,6 +59,8 @@ export interface DeviceNode {
   downMbps: number | null;
   /** 手机 HTTP 探测网关的近似 RTT（ms） */
   gatewayRttMs?: number | null;
+  /** 手机端持久化的唯一识别码（刷新 / 重开浏览器复用同一节点） */
+  deviceUid?: string | null;
 }
 
 export interface Sample {

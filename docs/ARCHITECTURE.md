@@ -54,7 +54,7 @@ nodes [DeviceNode] / samples [Sample] / mobileUrls / mobileCount / serverPort
 ### 后端采样与扫描（`src/state.rs`）
 
 1. **PC 扫描（多 WiFi 源）**：`wifi::scan()`（Windows WLAN API，失败回退 netsh）在后台线程执行；`Core::capture_pc_scan` 在 PC 当前站位 `(x, z)`（初始 `(0,0)`，可通过 `Action::MoveNode{node_id:"pc",x,z}` 在 3D 地面点击移动，±45 m）记录原生 `rssi` 样本：普通模式取 RSSI 有效的最强最多 12 个 AP，并保证选中 AP 在内；单节点模式只记录锁定 AP。同步更新 `nodes[pc].dbm/sampleCount` 与扫描消息「多源采集 k 个 WiFi 源」。样本 `x/z` 保留 0.1 m。
-2. **手机 join**：`POST /api/mobile/join {name}` → 分配 `m0,m1…`（最多 16 台，环形初始站位半径约 4 m 起，8 色循环），返回 `deviceId` 与随机 `token`；`mobileUrls` 由 `set_server_addr(port, lan_ips)` 生成（`util::local_ipv4s()` 通过 UDP connect 8.8.8.8:80 取本机 LAN IP）。
+2. **手机 join**：`POST /api/mobile/join {name, deviceUid}` → 分配 `m0,m1…`（最多 16 台，环形初始站位半径约 4 m 起，8 色循环），返回 `deviceId`、`token`、`deviceUid`、`rejoined`；`mobileUrls` 由 `set_server_addr(port, lan_ips)` 生成（`util::local_ipv4s()` 通过 UDP connect 8.8.8.8:80 取本机 LAN IP）。手机端在 `localStorage`（Cookie 兜底）持久化唯一识别码 `deviceUid`；同一 `deviceUid` 再次 join 时复用既有手机节点（同一 `deviceId`、保留位置/颜色/历史采样），刷新名称与在线时间并轮换 `token`，不占用新节点名额。
 3. **手机 sample**：`POST /api/mobile/sample {deviceId, token, x, z, rttMs, jitterMs, downMbps}`：校验 token；`x/z` 夹在 ±45 m；用 `model::proxy_dbm` 把链路质量换算成等效 dBm；追加 `kind="proxy"` 样本（单节点模式下 `bssid = target_bssid`，否则 `null`），更新节点为在线并返回最新 `Snapshot`。错误 token 返回 400 文本。
 4. **样本队列**：上限 900 条；前端 `dedupeSites` 再按 `节点|类型|BSSID|0.5 m 栅格` 去重并最多取 320 个站点；多源融合另按 BSSID 分组、每 AP 最多 90 个站位。
 
@@ -100,7 +100,7 @@ proxy_dbm   = round1(−95 + 65·score)        # −95…−30 等效 dBm
 ## 5. 前端控制层（`web/src/main.ts` + `mobile.ts`）
 
 - **PC 端**：每 700ms 轮询 `/api/state`；`revision` 变化时 `buildField` → `buildDiagnostics` → `scene.setData`，`viewToken` 变化时应用视角。渲染 source-card、节点 chips、`nodesBar`、诊断 inspector、QR 码手机面板（`qrcode.toDataURL`）、空态/加载态/提示 toast。点击节点 chip 切换诊断对象并本地重建诊断；键盘 `1/2/3` 切视角；手机面板按钮带在线数量 badge。
-- **手机端 `mobile.ts`**：加入页（输入名称 → `POST /api/mobile/join`，localStorage 记住名称）→ 采样页：
+- **手机端 `mobile.ts`**：加入页（输入名称 → `POST /api/mobile/join`，localStorage 记住名称与唯一识别码 `deviceUid`，Cookie 兜底）→ 采样页。刷新页面时自动携带同一 `deviceUid` 重新 join 恢复同一节点（`rejoined=true`），不会新增手机；显式退出或节点被 PC 端移除后不再自动加入。
   - 每轮采样：3 次 `GET /api/ping` 求平均 RTT 与相邻差均值抖动；首次及每 5 次 `GET /api/blob?bytes=262144` 测下行；`POST /api/mobile/sample`；间隔约 1.25 s；位置移动或 `visibilitychange` 时立即补采一次。
   - 2D 协同点位图（canvas）：复用 `buildField` / `computeRayHits` / `rssiRgb` 画场强热力、5/10 m 网格、推断遮挡体矩形与标签、估算源点菱形与脉冲、源→我的链路（被遮挡时变琥珀色实线）、其它节点与我的脉冲标记；支持 pointer 拖动/点击移动位置与 ±1 m 方向键。
   - 轮询 `/api/state` 1600ms 刷新目标卡与协同节点列表；token 失效或节点被移除时自动回到加入页。

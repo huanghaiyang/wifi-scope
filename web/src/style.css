@@ -1608,6 +1608,33 @@ button {
   color: #c9f7ff;
 }
 
+.scan-info {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(126, 190, 255, 0.22);
+  display: grid;
+  gap: 4px;
+  font-size: 11px;
+  line-height: 1.55;
+  color: #9fd8ff;
+}
+
+/* 三角定位标签 */
+.tri-tag {
+  border-color: rgba(255, 197, 110, 0.55);
+  background: rgba(24, 18, 8, 0.86);
+  box-shadow: 0 0 18px rgba(255, 170, 70, 0.18), 0 8px 20px rgba(0, 0, 0, 0.34);
+}
+.tri-tag .tag-kicker { color: #ffc56e; }
+.tri-tag .tag-sub { color: #ffe6bd; }
+.tri-tag .tag-name { font-size: 13px; font-weight: 700; color: #fff3dc; }
+.tri-tag.edge {
+  border-color: rgba(95, 227, 255, 0.55);
+  background: rgba(6, 22, 32, 0.86);
+}
+.tri-tag.edge .tag-kicker { color: #8fefff; }
+.tri-tag.edge .tag-sub { color: #d3f8ff; }
+
 .ap-tag {
   border-color: rgba(120, 220, 255, 0.48);
   background: rgba(6, 20, 30, 0.84);

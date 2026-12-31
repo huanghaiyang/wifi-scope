@@ -57,6 +57,8 @@ export interface DeviceNode {
   rttMs: number | null;
   jitterMs: number | null;
   downMbps: number | null;
+  /** 手机 HTTP 探测网关的近似 RTT（ms） */
+  gatewayRttMs?: number | null;
 }
 
 export interface Sample {
@@ -69,6 +71,11 @@ export interface Sample {
   dbm: number;
   x: number;
   z: number;
+}
+
+export interface GatewayInfo {
+  ip: string | null;
+  pcRttMs: number | null;
 }
 
 export interface Snapshot {
@@ -91,6 +98,7 @@ export interface Snapshot {
   mobileUrls: string[];
   mobileCount: number;
   serverPort: number;
+  gateway: GatewayInfo;
 }
 
 export type Action =

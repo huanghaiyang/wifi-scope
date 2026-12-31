@@ -77,6 +77,8 @@ struct SampleReq {
     jitter_ms: f32,
     #[serde(default)]
     down_mbps: f32,
+    #[serde(default)]
+    gateway_rtt_ms: Option<f32>,
 }
 
 async fn mobile_sample(
@@ -92,6 +94,7 @@ async fn mobile_sample(
             req.rtt_ms,
             req.jitter_ms,
             req.down_mbps,
+            req.gateway_rtt_ms,
         )
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
     Ok(Json(snap))

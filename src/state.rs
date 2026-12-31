@@ -11,9 +11,10 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    Action, Connected, DeviceNode, Network, Overlays, Sample, ScanInfo, ScanStatus, Snapshot,
-    proxy_dbm,
+    Action, Connected, DeviceNode, GatewayInfo, Network, Overlays, Sample, ScanInfo, ScanStatus,
+    Snapshot, proxy_dbm,
 };
+use std::process::Command;
 use crate::util::{append_log, format_time, now_ms};
 use crate::wifi;
 
@@ -63,6 +64,8 @@ struct Core {
     next_mobile_idx: u32,
     server_port: u16,
     lan_ips: Vec<String>,
+    gateway_ip: Option<String>,
+    gateway_pc_rtt_ms: Option<f32>,
 }
 
 impl Core {
@@ -107,6 +110,10 @@ impl Core {
             mobile_urls,
             mobile_count,
             server_port: self.server_port,
+            gateway: GatewayInfo {
+                ip: self.gateway_ip.clone(),
+                pc_rtt_ms: self.gateway_pc_rtt_ms,
+            },
         }
     }
 
@@ -248,6 +255,16 @@ impl Core {
         Some((primary.0, primary.1, primary.2, recorded))
     }
 
+    /// 自动发现默认网关并探测 PC→网关 RTT（三角定位的 PC↔网关锚点）
+    fn refresh_gateway(&mut self) {
+        if self.gateway_ip.is_none() {
+            self.gateway_ip = discover_gateway();
+        }
+        if let Some(ip) = self.gateway_ip.clone() {
+            self.gateway_pc_rtt_ms = ping_gateway_ms(&ip);
+        }
+    }
+
     fn prefs(&self) -> StoredPrefs {
         StoredPrefs {
             auto_scan: Some(self.auto_scan),
@@ -295,7 +312,10 @@ impl AppState {
             rtt_ms: None,
             jitter_ms: None,
             down_mbps: None,
+            gateway_rtt_ms: None,
         };
+        let gateway_ip = discover_gateway();
+        let gateway_pc_rtt_ms = gateway_ip.as_deref().and_then(ping_gateway_ms);
         let core = Core {
             revision: 1,
             scan: ScanInfo {
@@ -322,6 +342,8 @@ impl AppState {
             next_mobile_idx: 0,
             server_port: 0,
             lan_ips: Vec::new(),
+            gateway_ip,
+            gateway_pc_rtt_ms,
         };
         let inner = Arc::new(Inner {
             core: Mutex::new(core),
@@ -594,6 +616,7 @@ impl AppState {
                     rtt_ms: None,
                     jitter_ms: None,
                     down_mbps: None,
+                    gateway_rtt_ms: None,
                 };
                 let token = format!("{:x}-{:x}-{:x}", now, idx, core.next_sample_id + 7919);
                 core.tokens.insert(cand.clone(), token.clone());
@@ -619,6 +642,7 @@ impl AppState {
         rtt_ms: f32,
         jitter_ms: f32,
         down_mbps: f32,
+        gateway_rtt_ms: Option<f32>,
     ) -> Result<Snapshot, String> {
         let mut core = match self.inner.core.lock() {
             Ok(g) => g,
@@ -660,6 +684,9 @@ impl AppState {
             node.rtt_ms = Some((rtt * 10.0).round() / 10.0);
             node.jitter_ms = Some((jitter * 10.0).round() / 10.0);
             node.down_mbps = Some((down * 10.0).round() / 10.0);
+            node.gateway_rtt_ms = gateway_rtt_ms
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .map(|v| (v.clamp(0.0, 5000.0) * 10.0).round() / 10.0);
             node.sample_count += 1;
         }
         core.push_sample(device_id, bssid, "proxy", dbm, x, z);
@@ -769,6 +796,7 @@ fn scanner_loop(weak: Weak<Inner>) {
                 core.networks = res.networks;
                 core.connected = res.connected;
                 core.ensure_selection();
+                core.refresh_gateway();
 
                 // 在本机当前站位记录原生 RSSI：单节点模式只记锁定 AP；普通模式多源采集（供多 AP 联合推断遮挡）
                 let target = core.effective_bssid();
@@ -851,6 +879,79 @@ fn load_prefs(data_dir: &Path) -> StoredPrefs {
         .ok()
         .and_then(|s| serde_json::from_str::<StoredPrefs>(&s).ok())
         .unwrap_or_default()
+}
+
+fn valid_ipv4(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('.').collect();
+    parts.len() == 4
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()) && p.parse::<u16>().map(|v| v <= 255).unwrap_or(false))
+}
+
+/// 发现默认网关 IPv4：Windows 解析 `route print -4 0.0.0.0`；其它平台解析 /proc/net/route。
+#[cfg(windows)]
+fn discover_gateway() -> Option<String> {
+    let out = Command::new("route")
+        .args(["print", "-4", "0.0.0.0"])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    for line in text.lines() {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() >= 3 && cols[0] == "0.0.0.0" && cols[1] == "0.0.0.0" && valid_ipv4(cols[2]) && cols[2] != "0.0.0.0" {
+            return Some(cols[2].to_string());
+        }
+    }
+    None
+}
+
+#[cfg(not(windows))]
+fn discover_gateway() -> Option<String> {
+    let text = std::fs::read_to_string("/proc/net/route").ok()?;
+    for line in text.lines().skip(1) {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() >= 3 && cols[1] == "00000000" && cols[2] != "00000000" {
+            let hex = cols[2];
+            if hex.len() == 8 {
+                let b = u32::from_str_radix(hex, 16).ok()?.to_le_bytes();
+                return Some(format!("{}.{}.{}.{}", b[0], b[1], b[2], b[3]));
+            }
+        }
+    }
+    None
+}
+
+/// 探测 PC→网关 RTT（毫秒）：Windows 用 ping -n 1；其它平台 ping -c 1。失败返回 None。
+fn ping_gateway_ms(ip: &str) -> Option<f32> {
+    let mut cmd = Command::new("ping");
+    #[cfg(windows)]
+    cmd.args(["-n", "1", "-w", "350", ip]);
+    #[cfg(not(windows))]
+    cmd.args(["-c", "1", "-W", "1", ip]);
+    let out = cmd.output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let low = text.to_lowercase();
+    if low.contains("<1ms") || low.contains("<1毫秒") || low.contains("<1 ms") {
+        return Some(0.5);
+    }
+    for token in low.split_whitespace() {
+        if !token.contains("ms") && !token.contains("毫秒") {
+            continue;
+        }
+        let before = token
+            .split('=')
+            .nth(1)
+            .or_else(|| token.split('=').last())
+            .unwrap_or("");
+        let digits: String = before.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+        if let Ok(v) = digits.parse::<f32>() {
+            if v.is_finite() && v >= 0.0 {
+                return Some((v * 10.0).round() / 10.0);
+            }
+        }
+    }
+    None
 }
 
 fn save_prefs(data_dir: &Path, prefs: &StoredPrefs) {
@@ -969,9 +1070,9 @@ mod tests {
         assert!(snap.nodes[1].online);
 
         let good = state
-            .mobile_sample("m0", &info.token, 5.0, 2.0, 8.0, 1.0, 80.0)
+            .mobile_sample("m0", &info.token, 5.0, 2.0, 8.0, 1.0, 80.0, None)
             .unwrap();
-        let bad_token = state.mobile_sample("m0", "bad", 5.0, 2.0, 8.0, 1.0, 80.0);
+        let bad_token = state.mobile_sample("m0", "bad", 5.0, 2.0, 8.0, 1.0, 80.0, None);
         assert!(bad_token.is_err());
         assert_eq!(good.samples.len(), 1);
         let s = &good.samples[0];

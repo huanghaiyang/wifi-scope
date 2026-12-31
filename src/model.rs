@@ -118,6 +118,16 @@ pub struct DeviceNode {
     pub rtt_ms: Option<f32>,
     pub jitter_ms: Option<f32>,
     pub down_mbps: Option<f32>,
+    /// 手机浏览器 HTTP 探测网关的 RTT（近似估算手机→AP 无线段用）
+    pub gateway_rtt_ms: Option<f32>,
+}
+
+/// 网关与 PC↔网关的近似时延探测（用于 手机/网关/电脑 三角定位）
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayInfo {
+    pub ip: Option<String>,
+    pub pc_rtt_ms: Option<f32>,
 }
 
 /// 一次采样：PC 原生 RSSI 或手机浏览器上报的代理采样。
@@ -160,6 +170,8 @@ pub struct Snapshot {
     pub mobile_urls: Vec<String>,
     pub mobile_count: usize,
     pub server_port: u16,
+    /// 网关地址与 PC↔网关 RTT（网格三角定位锚点）
+    pub gateway: GatewayInfo,
 }
 
 #[derive(Debug, Clone, Deserialize)]

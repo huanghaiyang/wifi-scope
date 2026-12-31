@@ -52,6 +52,7 @@ function baseSnap(samples: Sample[], nodes: Snapshot['nodes'], bssid: string): S
     mobileUrls: [],
     mobileCount: 0,
     serverPort: 0,
+    gateway: { ip: null, pcRttMs: null },
   };
 }
 
@@ -402,6 +403,33 @@ try {
     oneField.apLocations.map((l) => `${l.ssid} (${l.x.toFixed(1)},${l.z.toFixed(1)}) ${l.distance.toFixed(1)}m ${l.method}`).join(' | '),
   );
   if (oneField.apLocations.length !== 2) throw new Error('single-station auto-locate should return all APs');
+}
+
+// 9) 手机 / 网关 / 电脑三角定位 + 3D 墙面体素扫描字段
+{
+  const triSnap = baseSnap(
+    [{ id: 1, tsMs: 1, nodeId: 'pc', bssid: 'AA', kind: 'rssi', dbm: -58, x: 0, z: 0 }],
+    [
+      {
+        id: 'pc', name: 'PC', kind: 'pc', x: 0, z: 0, online: true, color: '#ffd166',
+        lastSeenMs: 1, sampleCount: 1, dbm: -58, native: true, rttMs: null, jitterMs: null, downMbps: null,
+      },
+      {
+        id: 'm1', name: '手机', kind: 'mobile', x: 4, z: 3, online: true, color: '#4fc3f7',
+        lastSeenMs: 2, sampleCount: 1, dbm: -63, native: false, rttMs: 12, jitterMs: 1, downMbps: 50,
+        gatewayRttMs: 5.2,
+      },
+    ],
+    'AA',
+  );
+  triSnap.gateway = { ip: '192.168.1.1', pcRttMs: 2.4 };
+  const tf = buildField(triSnap);
+  const okTri = tf.triangle.active && !!tf.triangle.phone && !!tf.triangle.gateway && tf.triangle.edges.length === 3;
+  console.log(
+    `[triangle] active=${tf.triangle.active} edges=${tf.triangle.edges.length} phone-gw=${tf.triangle.edges[2]?.rttMs} gw=(${tf.triangle.gateway?.x},${tf.triangle.gateway?.z})`,
+  );
+  console.log(`[wall-scan] active=${tf.wallScan.active} segments=${tf.wallScan.wallSegments.length} voxels=${tf.wallScan.voxelCount}`);
+  if (!okTri) throw new Error('triangle QA failed');
 }
 
 console.log('FIELD QA OK');

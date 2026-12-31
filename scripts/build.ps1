@@ -40,7 +40,7 @@ try {
   Invoke-Step 'cargo test --lib' { cargo test --lib }
   Invoke-Step 'cargo build --release' { cargo build --release }
 
-  $version = '2.4.0'
+  $version = '2.5.0'
   $exe = Join-Path $root 'target\release\wifi-scope.exe'
   if (-not (Test-Path $exe)) { throw "未找到发布产物：$exe" }
 

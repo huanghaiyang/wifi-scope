@@ -69,6 +69,8 @@ let kickSample = false;
 let forceNextDown = true;
 let sampleCountLocal = 0;
 let downMbps = 0;
+let gatewayRttMs: number | null = null;
+let lastGatewayProbe = 0;
 
 let latestSnap: Snapshot | null = null;
 let latestField: FieldGrid | null = null;
@@ -254,6 +256,26 @@ async function measureDownMbps(): Promise<number> {
   return clamp(((buf.byteLength * 8) / 1e6) / (dt / 1000), 0, 600);
 }
 
+/** 近似探测手机→网关 HTTP 往返时间（浏览器不能 ICMP，只能 HTTP no-cors） */
+async function measureGatewayRtt(ip: string): Promise<number | null> {
+  const ctrl = new AbortController();
+  const timer = window.setTimeout(() => ctrl.abort(), 650);
+  const t0 = performance.now();
+  try {
+    await fetch(`http://${ip}/?ws_gw=${Date.now()}`, {
+      mode: 'no-cors',
+      cache: 'no-store',
+      signal: ctrl.signal,
+    });
+    const dt = performance.now() - t0;
+    return dt <= 650 ? Math.round(dt * 10) / 10 : null;
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 async function sampleOnce(forceDown: boolean) {
   if (!session) return;
   try {
@@ -279,6 +301,13 @@ async function sampleOnce(forceDown: boolean) {
       }
     }
 
+    // 手机→网关近似 RTT（每 4 秒探测一次，失败保持 null 不阻塞采样）
+    const gwIp = latestSnap?.gateway?.ip;
+    if (gwIp && performance.now() - lastGatewayProbe > 4000) {
+      lastGatewayProbe = performance.now();
+      gatewayRttMs = await measureGatewayRtt(gwIp);
+    }
+
     const res = await fetch('/api/mobile/sample', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -290,6 +319,7 @@ async function sampleOnce(forceDown: boolean) {
         rttMs: rtt,
         jitterMs: jitter,
         downMbps,
+        gatewayRttMs,
       }),
     });
     if (!res.ok) {

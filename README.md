@@ -1,6 +1,6 @@
 # WiFiScope 3D · 无户型 3D 无线信号场
 
-把 WiFi 信号强弱、链路遮挡与多设备协同采样画进三维空间的桌面软件：**Rust + CPUI + Vite + Three.js**（v2.4.0）。
+把 WiFi 信号强弱、链路遮挡与多设备协同采样画进三维空间的桌面软件：**Rust + CPUI + Vite + Three.js**（v2.5.0）。
 
 界面提供两种明确的构建方式（3D 左上角与左侧栏均可切换）：
 
@@ -42,6 +42,21 @@
 
 > 单靠一台笔记本、一个位置扫描，从物理上无法得到垂直方位。
 
+## 三角定位与 3D 墙面扫描（v2.5.0 近似方法）
+
+浏览器不能发送 ICMP ping，也无法读取手机真实 WiFi RSSI；本版本用**应用层 HTTP RTT + RSSI 残差**做一套明确标注为「近似」的三点三角定位与三维遮挡/墙面体素扫描：
+
+1. **发现网关并测量 PC↔网关**（Rust 后端）：Windows 读取 `route print -4 0.0.0.0` 取得默认网关（非 Windows 读 `/proc/net/route`），每次扫描后用系统 `ping` 测 1 次往返并记录 `gateway.pcRttMs`；失败保持 `null`。快照字段 `gateway: { ip, pcRttMs }`。
+2. **手机↔网关 HTTP RTT**（手机页）：手机端每 4 秒对网关发起一次 `no-cors` HTTP 探测（`http://<gateway>/?ws_gw=…`，`AbortController` 650 ms 超时），用 `performance.now()` 得到近似 RTT，随采样 `POST /api/mobile/sample` 上报 `gatewayRttMs`，写入节点 `gatewayRttMs`。
+3. **三角定位锚点**（`web/src/model.ts: computeTriangle`）：
+   - 电脑 `PC` 固定在 `(0, 0)`；
+   - 网关锚点优先取**已自动定位的当前连接 AP**（同 SSID 合并后的位置）；否则由电脑连接 RSSI 自由空间估距放在 PC 的 `+X` 方向；再退化用 `clamp(pcRttMs × 3 + 2, 3, 18)` 米经验伪距；
+   - 手机点取最新在线协同节点的平面坐标；
+   - 三条边分别显示：`PC↔手机 RTT`、`PC↔网关 RTT`、`手机↔网关 RTT` 与平面距离；3D 场景绘制金色网关锚点八面体 + 地面环 + 三角连线（手机→网关为虚线），面板同步显示文字摘要。
+4. **3D 遮挡物 / 墙面结构扫描**（`computeWallScan` + `scene.ts: applyBarriers`）：不再把推断出的遮挡体画成单块薄板，而是把每段 PCA 遮挡体按长度 0.6 m 列宽、高度 2.8 m 分 7 层体素化，用 `InstancedMesh` 渲染为像素幕墙状的三维体素墙（外框线 + 地面投影 + 体素数/损耗标签）；多源共识仍为亮青色，单源为橙色。
+
+**边界说明**：这是近似 RTT 测距与遮挡反演，不是飞行时间（ToF）或 CSI 测角；手机 HTTP 探测网关可能被路由器登录页、访客隔离、跨域/超时影响而返回 `null`，此时对应边只显示距离与「待探测」；三角定位不改变手机自身坐标来源（仍为协同节点平面位置），也不提供 AP 高度 Y。
+
 ## 快速开始
 
 环境要求：Windows 10/11（自带 WebView2 Runtime）、Rust ≥ 1.89（edition 2024）、Node.js ≥ 20。
@@ -62,7 +77,7 @@ cargo run
 
 ```powershell
 pwsh -File scripts\build.ps1
-# 产物：dist\WiFiScope\wifi-scope.exe、README.md 与 dist\WiFiScope-2.4.0-win64.zip
+# 产物：dist\WiFiScope\wifi-scope.exe、README.md 与 dist\WiFiScope-2.5.0-win64.zip
 ```
 
 也可以直接运行发布包：`dist\WiFiScope\wifi-scope.exe`（运行数据写入 exe 同级 `data\`，不写 C 盘）。

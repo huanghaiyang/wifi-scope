@@ -116,6 +116,8 @@ export class SignalScene {
 
   private barrierGroup = new THREE.Group();
   private apMarkerGroup = new THREE.Group();
+  private triGroup = new THREE.Group();
+  private triDisposables: Array<{ dispose(): void }> = [];
   private apLabels: CSS2DObject[] = [];
   private barrierVisuals: BarrierVisual[] = [];
   private nodeRoot = new THREE.Group();
@@ -225,6 +227,7 @@ export class SignalScene {
     this.scene.add(
       this.barrierGroup,
       this.apMarkerGroup,
+      this.triGroup,
       this.nodeRoot,
       this.linkGroup,
       this.sourceGroup,
@@ -461,6 +464,7 @@ export class SignalScene {
     this.applyApMarkers(snap, field);
     this.applyNodes(snap, diag);
     this.applyBarriers(snap, field);
+    this.applyTriangulation(snap, field);
     this.applyLink(snap, diag);
     this.applyOverlays(snap);
   }
@@ -794,6 +798,103 @@ export class SignalScene {
     )}</div><div class="tag-sub" style="color:${dbmColor}">${dbmTxt}</div>`;
   }
 
+  /** 手机 / 网关 / 电脑 三角定位 + 网关锚点 */
+  private applyTriangulation(_snap: Snapshot, field: FieldGrid) {
+    for (const d of this.triDisposables) d.dispose();
+    this.triDisposables = [];
+    this.removeGroupLabels(this.triGroup);
+    this.triGroup.clear();
+    const tri = field.triangle;
+    if (!tri.gateway && !tri.phone) return;
+
+    const pc = new THREE.Vector3(tri.pc.x, 0.12, tri.pc.z);
+    const gw = tri.gateway ? new THREE.Vector3(tri.gateway.x, 0.12, tri.gateway.z) : null;
+    const ph = tri.phone ? new THREE.Vector3(tri.phone.x, 0.12, tri.phone.z) : null;
+
+    const addLine = (a: THREE.Vector3, b: THREE.Vector3, color: number, dashed = false) => {
+      const geo = new THREE.BufferGeometry().setFromPoints([a, b]);
+      const mat = dashed
+        ? new THREE.LineDashedMaterial({ color, transparent: true, opacity: 0.75, dashSize: 0.35, gapSize: 0.25 })
+        : new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.9 });
+      const line = new THREE.Line(geo, mat);
+      if (dashed) line.computeLineDistances();
+      line.renderOrder = 8;
+      this.triGroup.add(line);
+      this.triDisposables.push(geo, mat);
+    };
+    if (ph) addLine(pc, ph, 0x7dffb0);
+    if (gw) addLine(pc, gw, 0xffc56e);
+    if (gw && ph) addLine(ph, gw, 0x5fe3ff, true);
+
+    const addPoint = (p: THREE.Vector3, color: number) => {
+      const geo = new THREE.SphereGeometry(0.16, 14, 12);
+      const mat = new THREE.MeshBasicMaterial({ color });
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(p.x, 0.35, p.z);
+      this.triGroup.add(m);
+      this.triDisposables.push(geo, mat);
+    };
+    addPoint(pc, 0xffe08a);
+    if (ph) addPoint(ph, 0x7dffb0);
+
+    if (gw && tri.gateway) {
+      const g = new THREE.Group();
+      const coreGeo = new THREE.OctahedronGeometry(0.42, 0);
+      const coreMat = new THREE.MeshStandardMaterial({
+        color: 0xffc56e,
+        emissive: 0xff9a2e,
+        emissiveIntensity: 0.7,
+        metalness: 0.3,
+        roughness: 0.35,
+      });
+      const core = new THREE.Mesh(coreGeo, coreMat);
+      core.position.y = 1.25;
+      g.add(core);
+      const stemGeo = new THREE.CylinderGeometry(0.025, 0.025, 1.25, 6);
+      const stemMat = new THREE.MeshBasicMaterial({ color: 0xffc56e, transparent: true, opacity: 0.7 });
+      const stem = new THREE.Mesh(stemGeo, stemMat);
+      stem.position.y = 0.62;
+      g.add(stem);
+      const ringGeo = new THREE.RingGeometry(0.55, 0.68, 32);
+      const ringMat = new THREE.MeshBasicMaterial({ color: 0xffc56e, transparent: true, opacity: 0.7, side: THREE.DoubleSide });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.06;
+      g.add(ring);
+      this.triDisposables.push(coreGeo, coreMat, stemGeo, stemMat, ringGeo, ringMat);
+
+      const el = document.createElement('div');
+      el.className = 'tag3d tri-tag gateway';
+      const pcGw = tri.edges.find((e) => e.a === 'pc' && e.b === 'gateway');
+      el.innerHTML = `<div class="tag-kicker">${tri.active ? '三角定位 · 网关锚点' : '网关锚点（等待手机）'}</div><div class="tag-name">${
+        tri.gatewayIp ?? '网关'
+      }</div><div class="tag-sub">PC→网关 RTT ${tri.gateway.rttMs != null ? tri.gateway.rttMs.toFixed(1) + ' ms' : '待探测'} · 约 ${
+        pcGw ? pcGw.distM.toFixed(1) : '—'
+      } m · 近似</div>`;
+      const label = new CSS2DObject(el);
+      label.position.set(0, 2.2, 0);
+      g.add(label);
+      g.position.set(tri.gateway.x, 0, tri.gateway.z);
+      this.triGroup.add(g);
+    }
+
+    if (tri.active && tri.phone && tri.gateway && ph && gw) {
+      const edge = (a: 'pc' | 'phone' | 'gateway', b: 'pc' | 'phone' | 'gateway') =>
+        tri.edges.find((e) => (e.a === a && e.b === b) || (e.a === b && e.b === a));
+      const pg = edge('phone', 'gateway');
+      const pcg = edge('pc', 'gateway');
+      const tags: string[] = [];
+      if (pg) tags.push(`手机→网关 ${pg.rttMs != null ? pg.rttMs.toFixed(1) + ' ms' : 'RTT 待探测'} · 约 ${pg.distM.toFixed(1)} m`);
+      if (pcg) tags.push(`PC→网关 ${pcg.rttMs != null ? pcg.rttMs.toFixed(1) + ' ms' : '待探测'} · 约 ${pcg.distM.toFixed(1)} m`);
+      const el = document.createElement('div');
+      el.className = 'tag3d tri-tag edge';
+      el.innerHTML = `<div class="tag-kicker">三角定位 · 分段 RTT（近似）</div><div class="tag-sub">${tags.join('<br>')}</div>`;
+      const label = new CSS2DObject(el);
+      label.position.set((ph.x + gw.x) / 2, 1.1, (ph.z + gw.z) / 2);
+      this.triGroup.add(label);
+    }
+  }
+
   private applyBarriers(snap: Snapshot, field: FieldGrid) {
     for (const v of this.barrierVisuals) {
       v.mat.dispose();
@@ -818,20 +919,38 @@ export class SignalScene {
         depthWrite: false,
         side: THREE.DoubleSide,
       });
-      const geo = new THREE.BoxGeometry(b.length, 2.9, Math.max(0.22, b.thickness));
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.y = 1.45;
-      mesh.renderOrder = 6;
-      g.add(mesh);
+      // 3D 墙面扫描：沿长度 × 高度（7 层，共 2.8 m）切成体素墙，而不是单块平面
+      const layers = 7;
+      const height = 2.8;
+      const cellH = height / layers;
+      const cols = Math.max(1, Math.ceil(b.length / 0.6));
+      const cellL = b.length / cols;
+      const depth = Math.min(0.34, Math.max(0.2, b.thickness * 0.55));
+      const geo = new THREE.BoxGeometry(cellL * 0.88, cellH * 0.84, depth);
+      const inst = new THREE.InstancedMesh(geo, mat, cols * layers);
+      const dummy = new THREE.Object3D();
+      let idx = 0;
+      for (let j = 0; j < layers; j++) {
+        for (let i = 0; i < cols; i++) {
+          dummy.position.set(-b.length / 2 + cellL * (i + 0.5), cellH * (j + 0.5), 0);
+          dummy.updateMatrix();
+          inst.setMatrixAt(idx++, dummy.matrix);
+        }
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      inst.renderOrder = 6;
+      g.add(inst);
 
       const edgeMat = new THREE.LineBasicMaterial({
         color: multi ? 0xb8f5ff : 0xffc56e,
         transparent: true,
         opacity: 0.85,
       });
-      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo), edgeMat);
-      edges.position.y = 1.45;
+      const edgeGeo = new THREE.BoxGeometry(b.length + 0.06, height, depth + 0.06);
+      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(edgeGeo), edgeMat);
+      edges.position.y = height / 2;
       g.add(edges);
+      edgeGeo.dispose();
 
       // 地面投影条
       const floorBar = new THREE.Mesh(
@@ -850,9 +969,9 @@ export class SignalScene {
 
       const el = document.createElement('div');
       el.className = `tag3d barrier-tag${multi ? ' multi' : ''}`;
-      el.innerHTML = `<div class="tag-kicker">${
-        multi ? `多源共识遮挡体 #${b.id + 1} · ${b.sources} 个 WiFi 源` : `推断遮挡体 #${b.id + 1}`
-      }</div><div class="tag-sub">−${b.lossDb.toFixed(1)} dB · 梯度 ${b.gradient.toFixed(1)} dB/m</div>`;
+      el.innerHTML = `<div class="tag-kicker">3D 墙面扫描 · ${
+        multi ? `多源共识 #${b.id + 1} · ${b.sources} 源` : `推断遮挡 #${b.id + 1}`
+      }</div><div class="tag-sub">−${b.lossDb.toFixed(1)} dB · 2.8 m × 7 层 · ${cols * layers} 体素</div>`;
       const labelObj = new CSS2DObject(el);
       labelObj.position.set(0, 3.25, 0);
       g.add(labelObj);

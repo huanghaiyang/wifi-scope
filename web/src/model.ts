@@ -149,6 +149,54 @@ export interface FieldSource {
   estimated: boolean;
 }
 
+export interface TriPoint {
+  role: 'pc' | 'phone' | 'gateway';
+  label: string;
+  x: number;
+  z: number;
+  rttMs: number | null;
+  dbm: number | null;
+}
+
+export interface TriEdge {
+  a: string;
+  b: string;
+  rttMs: number | null;
+  distM: number;
+}
+
+export interface TriangulationInfo {
+  active: boolean;
+  pc: TriPoint;
+  phone: TriPoint | null;
+  gateway: TriPoint | null;
+  edges: TriEdge[];
+  gatewayIp: string | null;
+  note: string;
+}
+
+export interface WallSegment3D {
+  id: number;
+  x: number;
+  z: number;
+  ax: number;
+  az: number;
+  length: number;
+  thickness: number;
+  lossDb: number;
+  heightM: number;
+  layers: number;
+  voxels: number;
+  sources: number;
+}
+
+export interface WallScanInfo {
+  active: boolean;
+  voxelCount: number;
+  wallSegments: WallSegment3D[];
+  note: string;
+}
+
 export type FieldMode = 'none' | 'radial' | 'idw';
 
 export interface FieldGrid {
@@ -179,6 +227,10 @@ export interface FieldGrid {
   multi: MultiSourceInfo;
   /** 每次扫描后自动定位出的全部 WiFi 信号源 */
   apLocations: ApLocation[];
+  /** 手机 / 网关 / 电脑 三角定位（RTT 近似） */
+  triangle: TriangulationInfo;
+  /** 三维遮挡物 / 墙面结构扫描（由残差遮挡体体素化） */
+  wallScan: WallScanInfo;
   sites: FieldSite[];
   bssid: string | null;
   /** 代理采样相对本机原生 RSSI 的标定偏移（dB）；仅在混合原生/代理采样时非 0 */
@@ -248,6 +300,16 @@ function emptyField(bssid: string | null): FieldGrid {
     barriers: [],
     multi: { totalAp: 0, fusedAp: 0, names: [], consensusCells: 0, barriers: 0 },
     apLocations: [],
+    triangle: {
+      active: false,
+      pc: { role: 'pc', label: '电脑', x: 0, z: 0, rttMs: null, dbm: null },
+      phone: null,
+      gateway: null,
+      edges: [],
+      gatewayIp: null,
+      note: '等待手机接入与网关探测',
+    },
+    wallScan: { active: false, voxelCount: 0, wallSegments: [], note: '尚未扫描到墙面遮挡' },
     sites: [],
     bssid,
     proxyShiftDb: 0,
@@ -340,6 +402,8 @@ export function buildField(snap: Snapshot): FieldGrid {
       barriers: 0,
     };
     field.apLocations = localizeAps(snap);
+    field.triangle = computeTriangle(snap, field);
+    field.wallScan = computeWallScan(field);
     writeTexture(field);
     return field;
   }
@@ -464,8 +528,146 @@ export function buildField(snap: Snapshot): FieldGrid {
   fuseMultiSource(snap, field, dx, dz);
   // 自动定位全部 WiFi 信号源（≥3 站位三边最小二乘；单/双站位自动测距定向）
   field.apLocations = localizeAps(snap);
+  field.triangle = computeTriangle(snap, field);
+  field.wallScan = computeWallScan(field);
   writeTexture(field);
   return field;
+}
+
+/**
+ * 手机 / 网关 / 电脑 三角定位（近似）：
+ * - 电脑固定在 (0,0)；
+ * - 网关锚点优先取已自动定位的当前连接 AP 位置，否则用电脑连接 RSSI 估距放在 +X，
+ *   再退化为 PC↔网关 RTT 的经验伪距；
+ * - 手机点取协同节点当前平面位置；三条边分别标注 PC↔手机 RTT、PC↔网关 RTT、手机↔网关 HTTP RTT。
+ */
+function computeTriangle(snap: Snapshot, field: FieldGrid): TriangulationInfo {
+  const pcNode = snap.nodes.find((n) => n.kind === 'pc');
+  const pc: TriPoint = {
+    role: 'pc',
+    label: '电脑 PC',
+    x: pcNode?.x ?? 0,
+    z: pcNode?.z ?? 0,
+    rttMs: null,
+    dbm: pcNode?.dbm ?? snap.connected?.rssi ?? null,
+  };
+  const gatewayIp = snap.gateway?.ip ?? null;
+  let gw: TriPoint | null = null;
+  if (gatewayIp || snap.connected) {
+    let gx = 0;
+    let gz = 0;
+    let located = false;
+    const conn = snap.connected;
+    if (conn) {
+      const hit = field.apLocations.find((l) => l.bssids.includes(conn.bssid));
+      if (hit) {
+        gx = hit.x;
+        gz = hit.z;
+        located = true;
+      } else if (conn.rssi < 0) {
+        const d = rangeFromRssi(conn.rssi);
+        gx = pc.x + d;
+        gz = pc.z;
+        located = true;
+      }
+    }
+    if (!located) {
+      const rtt = snap.gateway?.pcRttMs;
+      const d = rtt != null ? clamp(rtt * 3 + 2, 3, 18) : 8;
+      gx = pc.x + d;
+      gz = pc.z;
+    }
+    gw = {
+      role: 'gateway',
+      label: '网关/AP',
+      x: Math.round(gx * 100) / 100,
+      z: Math.round(gz * 100) / 100,
+      rttMs: snap.gateway?.pcRttMs ?? null,
+      dbm: conn?.rssi ?? null,
+    };
+  }
+  const phoneNode = snap.nodes
+    .filter((n) => n.kind === 'mobile' && n.online)
+    .sort((a, b) => b.lastSeenMs - a.lastSeenMs)[0];
+  let phone: TriPoint | null = null;
+  if (phoneNode) {
+    phone = {
+      role: 'phone',
+      label: phoneNode.name || '手机',
+      x: phoneNode.x,
+      z: phoneNode.z,
+      rttMs: phoneNode.rttMs,
+      dbm: phoneNode.dbm,
+    };
+  }
+  const edges: TriEdge[] = [];
+  if (phone) {
+    edges.push({
+      a: 'pc',
+      b: 'phone',
+      rttMs: phone.rttMs,
+      distM: Math.hypot(phone.x - pc.x, phone.z - pc.z),
+    });
+  }
+  if (gw) {
+    edges.push({
+      a: 'pc',
+      b: 'gateway',
+      rttMs: gw.rttMs,
+      distM: Math.hypot(gw.x - pc.x, gw.z - pc.z),
+    });
+  }
+  if (phone && gw) {
+    edges.push({
+      a: 'phone',
+      b: 'gateway',
+      rttMs: phoneNode?.gatewayRttMs ?? null,
+      distM: Math.hypot(phone.x - gw.x, phone.z - gw.z),
+    });
+  }
+  const active = !!phone && !!gw;
+  const note = active
+    ? `三角定位：手机→网关 ${phoneNode?.gatewayRttMs != null ? phoneNode.gatewayRttMs.toFixed(1) + ' ms' : '待探测'} · PC→网关 ${
+        gw?.rttMs != null ? gw.rttMs.toFixed(1) + ' ms' : '待探测'
+      } · 手机→PC ${phone?.rttMs != null ? phone.rttMs.toFixed(1) + ' ms' : '—'}（RTT 近似）`
+    : !phone
+      ? `网关 ${gatewayIp ?? '未发现'} · 等待手机加入协同后形成三角定位`
+      : `等待网关探测（PC→网关 RTT）`;
+  return { active, pc, phone, gateway: gw, edges, gatewayIp, note };
+}
+
+/** 三维遮挡物 / 墙面扫描：把残差推断出的遮挡体按长度+高度分层体素化（X,Z × 7 层高度）。 */
+function computeWallScan(field: FieldGrid): WallScanInfo {
+  const layers = 7;
+  const heightM = 2.8;
+  const voxelSize = 0.6;
+  const wallSegments: WallSegment3D[] = field.barriers.map((b) => {
+    const cols = Math.max(1, Math.ceil(b.length / voxelSize));
+    return {
+      id: b.id,
+      x: b.x,
+      z: b.z,
+      ax: b.ax,
+      az: b.az,
+      length: b.length,
+      thickness: b.thickness,
+      lossDb: b.lossDb,
+      heightM,
+      layers,
+      voxels: cols * layers,
+      sources: b.sources,
+    };
+  });
+  const voxelCount = wallSegments.reduce((s, w) => s + w.voxels, 0);
+  return {
+    active: wallSegments.length > 0,
+    voxelCount,
+    wallSegments,
+    note:
+      wallSegments.length > 0
+        ? `3D 墙面扫描：${wallSegments.length} 段 × ${layers} 层（${heightM.toFixed(1)} m 高）· ${voxelCount} 体素`
+        : '尚未扫描到墙面遮挡（需要多位置采样残差达到阈值）',
+  };
 }
 
 function rangeFromRssi(dbm: number): number {

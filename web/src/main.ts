@@ -360,7 +360,13 @@ function renderMultiPanel(snap: Snapshot, field: FieldGrid | null) {
   } else {
     status = `已自动侦测到 <b>${located}</b> 个 WiFi 信号源（<b>自动测距定向估算</b>），位置随每次自动扫描实时更新。多设备协同采集到 ≥3 个位置后会自动升级为<b>三边最小二乘定位</b>，并联合构建多源遮挡结构。`;
   }
-  dom.mpStatus.innerHTML = status;
+  const tri = field?.triangle;
+  const ws = field?.wallScan;
+  const scanInfo =
+    tri || ws
+      ? `<div class="scan-info"><div>${escapeHtml(tri?.note ?? '')}</div><div>${escapeHtml(ws?.note ?? '')}</div></div>`
+      : '';
+  dom.mpStatus.innerHTML = status + scanInfo;
   dom.mpStatus.classList.toggle('done', consensus > 0 || trilaterated > 0);
   dom.mpListNote.textContent = total > 0 ? `${located} 个无线源 · 点击高亮` : '按信号排序';
   dom.mpList.innerHTML =

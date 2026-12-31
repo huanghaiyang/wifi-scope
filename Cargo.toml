@@ -1,6 +1,6 @@
 [package]
 name = "wifi-scope"
-version = "2.4.0"
+version = "2.5.0"
 edition = "2024"
 rust-version = "1.89"
 description = "WiFiScope 3D —— 无预设户型、由实时 WiFi 强弱与手机浏览器协同采样自动构建 3D 信号场的探测可视化软件"

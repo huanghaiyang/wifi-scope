@@ -75,7 +75,10 @@ async fn mobile_join(
 struct SampleReq {
     device_id: String,
     token: String,
+    /// 兼容旧客户端保留；服务端忽略手机端上报的坐标，节点位置只能由 PC 端 MoveNode 调整
+    #[serde(default)]
     x: f32,
+    #[serde(default)]
     z: f32,
     rtt_ms: f32,
     #[serde(default)]

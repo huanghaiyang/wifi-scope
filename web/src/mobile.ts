@@ -307,8 +307,8 @@ async function pollState() {
       latestSnap = snap;
       latestField = buildField(snap);
       const me = snap.nodes.find((n) => n.id === session?.deviceId);
-      if (me && !samplingActive()) {
-        // 暂停采样时跟随服务端最近位置，避免显示不一致
+      if (me && (Math.abs(me.x - selfX) > 0.001 || Math.abs(me.z - selfZ) > 0.001)) {
+        // 手机端不可自行移动：位置始终以 PC 端分配/调整后的服务端节点坐标为准
         selfX = me.x;
         selfZ = me.z;
         updateCoord();
@@ -320,10 +320,6 @@ async function pollState() {
   } catch {
     setConn(false);
   }
-}
-
-function samplingActive(): boolean {
-  return sampleChainRunning;
 }
 
 function startPolling() {
@@ -408,8 +404,7 @@ async function sampleOnce(forceDown: boolean) {
       body: JSON.stringify({
         deviceId: session.deviceId,
         token: session.token,
-        x: selfX,
-        z: selfZ,
+        // 不上报 x/z：节点位置只能由 PC 端统一调整，服务端也会忽略手机端坐标
         rttMs: rtt,
         jitterMs: jitter,
         downMbps,
@@ -430,6 +425,11 @@ async function sampleOnce(forceDown: boolean) {
     lastRevision = snap.revision;
     latestField = buildField(snap);
     const me = snap.nodes.find((n) => n.id === session?.deviceId) ?? null;
+    if (me && (Math.abs(me.x - selfX) > 0.001 || Math.abs(me.z - selfZ) > 0.001)) {
+      selfX = me.x;
+      selfZ = me.z;
+      updateCoord();
+    }
     setConn(true);
     updateSignalUI(me);
     updateTarget();
@@ -616,16 +616,6 @@ function worldToPx(x: number, z: number): [number, number] {
   return [
     MAP_PAD + ((x - (v.cx - v.half)) / (2 * v.half)) * usable,
     MAP_PAD + ((z - (v.cz - v.half)) / (2 * v.half)) * usable,
-  ];
-}
-
-function pxToWorld(px: number, py: number): [number, number] {
-  const W = el.map.width;
-  const usable = W - MAP_PAD * 2;
-  const v = viewMap;
-  return [
-    v.cx - v.half + ((px - MAP_PAD) / usable) * 2 * v.half,
-    v.cz - v.half + ((py - MAP_PAD) / usable) * 2 * v.half,
   ];
 }
 
@@ -828,65 +818,8 @@ function startMapLoop() {
 }
 
 // ---------------------------------------------------------------------------
-// 位置交互
+// 位置：手机端只读，不可拖动/点击/微调；由 PC 端在 3D 地面统一分配
 // ---------------------------------------------------------------------------
-
-function setSelfPosition(x: number, z: number, fromUser = true) {
-  selfX = clamp(x, -40, 40);
-  selfZ = clamp(z, -40, 40);
-  if (Number.isFinite(selfX) && Number.isFinite(selfZ)) {
-    selfX = Math.round(selfX * 10) / 10;
-    selfZ = Math.round(selfZ * 10) / 10;
-  }
-  updateCoord();
-  if (fromUser) kickSampling();
-}
-
-function eventToWorld(ev: PointerEvent): [number, number] {
-  const rect = el.map.getBoundingClientRect();
-  const px = ((ev.clientX - rect.left) / Math.max(1, rect.width)) * el.map.width;
-  const py = ((ev.clientY - rect.top) / Math.max(1, rect.height)) * el.map.height;
-  return pxToWorld(px, py);
-}
-
-function bindMap() {
-  let dragging = false;
-  const moveTo = (ev: PointerEvent) => {
-    const [wx, wz] = eventToWorld(ev);
-    setSelfPosition(wx, wz, false);
-  };
-  el.map.addEventListener('pointerdown', (ev) => {
-    if (!session) return;
-    dragging = true;
-    try {
-      el.map.setPointerCapture(ev.pointerId);
-    } catch {
-      /* 某些浏览器不支持 */
-    }
-    moveTo(ev);
-    ev.preventDefault();
-  });
-  el.map.addEventListener('pointermove', (ev) => {
-    if (!dragging) return;
-    moveTo(ev);
-    ev.preventDefault();
-  });
-  const end = (ev: PointerEvent) => {
-    if (!dragging) return;
-    dragging = false;
-    moveTo(ev);
-    kickSampling();
-    try {
-      el.map.releasePointerCapture(ev.pointerId);
-    } catch {
-      /* 忽略 */
-    }
-  };
-  el.map.addEventListener('pointerup', end);
-  el.map.addEventListener('pointercancel', () => {
-    dragging = false;
-  });
-}
 
 function bindEvents() {
   el.joinBtn.addEventListener('click', () => void join());
@@ -895,15 +828,6 @@ function bindEvents() {
   });
   el.sampleBtn.addEventListener('click', toggleSampling);
   el.leaveBtn.addEventListener('click', () => void leave());
-  bindMap();
-  document.querySelectorAll<HTMLButtonElement>('.move-pad button').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      if (!session) return;
-      const dx = Number(btn.dataset.dx ?? 0);
-      const dz = Number(btn.dataset.dz ?? 0);
-      setSelfPosition(selfX + dx, selfZ + dz);
-    });
-  });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && session) {
       void pollState();
@@ -925,7 +849,7 @@ function init() {
   deviceUid = loadOrCreateDeviceUid();
   el.nameInput.value = savedName || `手机节点 ${Math.floor(Math.random() * 90 + 10)}`;
   el.mapHint.textContent =
-    '拖动白色圆点或直接点击地图移动你的位置；每移动一步都会自动重新采样，PC 端 3D 场同步更新。';
+    '手机端不可自行调整位置：你的位置由电脑端 3D 场景统一分配，移动后会自动同步到这里并继续采样。';
   bindEvents();
   setConn(false, '未加入');
   // 刷新页面后自动用同一唯一识别码恢复为同一台手机（不新增节点）

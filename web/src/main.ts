@@ -240,11 +240,26 @@ function selectNode(id: string) {
   if (!node) return;
   selectedNodeId = id;
   refreshLocal();
+  const moveHint = node.kind === 'mobile' ? ' · 点击 3D 地面可由电脑端调整其位置' : '';
   if (node.dbm !== null) {
-    showToast(`诊断节点：${node.name} · ${node.dbm.toFixed(0)} ${node.native ? 'dBm' : '等效 dBm'}`, 1600);
+    showToast(`诊断节点：${node.name} · ${node.dbm.toFixed(0)} ${node.native ? 'dBm' : '等效 dBm'}${moveHint}`, 2000);
   } else {
-    showToast(`诊断节点：${node.name}（等待采样）`, 1600);
+    showToast(`诊断节点：${node.name}（等待采样）${moveHint}`, 2000);
   }
+}
+
+/** 电脑端统一控制节点位置：选中 PC 或手机节点后点击 3D 地面移动（手机端本身禁止自行调整） */
+function handleGroundPick(x: number, z: number) {
+  if (!currentSnap) return;
+  const node = currentSnap.nodes.find((n) => n.id === selectedNodeId);
+  if (!node) return;
+  const isPc = node.kind === 'pc';
+  void postAction({ type: 'move_node', node_id: node.id, x, z }).then((s) => {
+    if (!s) return;
+    const label = isPc ? '电脑站位已移至' : `手机「${node.name}」位置已由电脑端设为`;
+    showToast(`${label} (${x.toFixed(1)}, ${z.toFixed(1)}) m`, 1800);
+    if (isPc && s.buildMode === 'multi_ap' && !s.singleNode) void postAction({ type: 'scan' });
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -725,7 +740,7 @@ function bindEvents() {
 // 启动
 // ---------------------------------------------------------------------------
 
-scene = new SignalScene(dom.canvas);
+scene = new SignalScene(dom.canvas, handleGroundPick);
 bindEvents();
 void pollState(true);
 window.setInterval(() => void pollState(false), 700);

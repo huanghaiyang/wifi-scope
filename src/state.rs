@@ -549,14 +549,15 @@ impl AppState {
                     }
                 }
                 Action::MoveNode { node_id, x, z } => {
-                    // 仅允许移动本机站位（手机节点坐标由手机端自行上报）
-                    if node_id == "pc" && x.is_finite() && z.is_finite() {
+                    // 节点位置统一由 PC 端控制：PC 本机与手机协同节点都只能通过这里移动，
+                    // 手机端上报的 x/z 会被服务端忽略。
+                    if x.is_finite() && z.is_finite() {
                         let nx = (x.clamp(-45.0, 45.0) * 10.0).round() / 10.0;
                         let nz = (z.clamp(-45.0, 45.0) * 10.0).round() / 10.0;
-                        if let Some(pc) = core.nodes.iter_mut().find(|n| n.id == "pc") {
-                            if (pc.x - nx).abs() > 0.01 || (pc.z - nz).abs() > 0.01 {
-                                pc.x = nx;
-                                pc.z = nz;
+                        if let Some(node) = core.nodes.iter_mut().find(|n| n.id == node_id) {
+                            if (node.x - nx).abs() > 0.01 || (node.z - nz).abs() > 0.01 {
+                                node.x = nx;
+                                node.z = nz;
                                 core.revision += 1;
                             }
                         }
@@ -682,8 +683,8 @@ impl AppState {
         &self,
         device_id: &str,
         token: &str,
-        x: f32,
-        z: f32,
+        _x: f32,
+        _z: f32,
         rtt_ms: f32,
         jitter_ms: f32,
         down_mbps: f32,
@@ -697,11 +698,14 @@ impl AppState {
             Some(t) if t == token => {}
             _ => return Err("节点未注册或 token 失效，请重新扫码加入".into()),
         }
-        if !(x.is_finite() && z.is_finite() && rtt_ms.is_finite() && jitter_ms.is_finite() && down_mbps.is_finite()) {
+        if !(rtt_ms.is_finite() && jitter_ms.is_finite() && down_mbps.is_finite()) {
             return Err("采样数据包含非法数值".into());
         }
-        let x = x.clamp(-45.0, 45.0);
-        let z = z.clamp(-45.0, 45.0);
+        // 手机端禁止自行调整位置：采样坐标一律使用服务端节点坐标（仅 PC 端 MoveNode 可修改）
+        let (x, z) = match core.nodes.iter().find(|n| n.id == device_id && n.kind == "mobile") {
+            Some(n) => (n.x, n.z),
+            None => return Err("节点不存在".into()),
+        };
         let rtt = rtt_ms.clamp(0.0, 5000.0);
         let jitter = jitter_ms.clamp(0.0, 2000.0);
         let down = down_mbps.clamp(0.0, 1000.0);
@@ -1132,8 +1136,14 @@ mod tests {
         assert_eq!(snap.mobile_count, 1);
         assert!(snap.nodes[1].online);
 
+        // 节点位置只能由 PC 端 MoveNode 调整；手机采样上报的 x/z 被忽略
+        state.apply(Action::MoveNode {
+            node_id: "m0".into(),
+            x: 5.0,
+            z: 2.0,
+        });
         let good = state
-            .mobile_sample("m0", &info.token, 5.0, 2.0, 8.0, 1.0, 80.0, None)
+            .mobile_sample("m0", &info.token, 9.0, 9.0, 8.0, 1.0, 80.0, None)
             .unwrap();
         let bad_token = state.mobile_sample("m0", "bad", 5.0, 2.0, 8.0, 1.0, 80.0, None);
         assert!(bad_token.is_err());
@@ -1161,8 +1171,13 @@ mod tests {
         assert!(!a.rejoined);
         assert_eq!(a.device_id, "m0");
         assert_eq!(a.device_uid, "550e8400-e29b-41d4-a716-446655440000");
+        state.apply(Action::MoveNode {
+            node_id: "m0".into(),
+            x: 5.0,
+            z: 2.0,
+        });
         let snap1 = state
-            .mobile_sample(&a.device_id, &a.token, 5.0, 2.0, 8.0, 1.0, 80.0, None)
+            .mobile_sample(&a.device_id, &a.token, 12.0, 12.0, 8.0, 1.0, 80.0, None)
             .unwrap();
         assert_eq!(snap1.nodes.iter().filter(|n| n.kind == "mobile").count(), 1);
 

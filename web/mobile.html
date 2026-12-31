@@ -86,20 +86,12 @@
             <div class="m-card-title"><span>协同点位图</span><span class="map-coord" id="mapCoord">(0.0, 0.0) m</span></div>
             <canvas id="map" width="720" height="720" aria-label="协同点位图"></canvas>
             <div class="map-legend">
-              <span><i class="lg self"></i>我的位置（可拖动/点击移动）</span>
+              <span><i class="lg self"></i>我的位置（由电脑端分配）</span>
               <span><i class="lg node"></i>其它节点</span>
               <span><i class="lg source"></i>估算源点</span>
               <span><i class="lg barrier"></i>推断遮挡体</span>
             </div>
-            <div class="map-hint" id="mapHint">拖动白色圆点或直接点击地图移动你的位置；每移动一步都会自动重新采样。</div>
-            <div class="move-pad" aria-label="微调位置">
-              <button type="button" data-dx="0" data-dz="-1">↑ 前 1m</button>
-              <div>
-                <button type="button" data-dx="-1" data-dz="0">← 左 1m</button>
-                <button type="button" data-dx="1" data-dz="0">右 1m →</button>
-              </div>
-              <button type="button" data-dx="0" data-dz="1">↓ 后 1m</button>
-            </div>
+            <div class="map-hint" id="mapHint">手机端不可自行调整位置；位置由电脑端 3D 场景统一分配并自动同步。</div>
           </div>
 
           <div class="m-card">

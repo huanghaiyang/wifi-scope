@@ -690,7 +690,7 @@ impl WifiScopeApp {
                                 .truncate();
                         }
                     }
-                    ui.text("手机端可拖动自身位置并持续采样；浏览器无法读取 WiFi RSSI，改测到本机的 RTT/抖动/下行，换算成等效 dBm 参与 3D 建图（3D 视图中同时显示二维码）。")
+                    ui.text("手机端仅持续采样、不可自行调整位置；手机位置由电脑端在 3D 地面统一分配（选中手机节点后点击地面）。浏览器无法读取 WiFi RSSI，改测到本机的 RTT/抖动/下行，换算成等效 dBm 参与 3D 建图（3D 视图中同时显示二维码）。")
                         .text_size(10.0)
                         .text_color(c(MUTED));
                 });

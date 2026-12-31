@@ -432,4 +432,33 @@ try {
   if (!okTri) throw new Error('triangle QA failed');
 }
 
+// 10) 协同模式下 WiFi 源点不得被手机代理样本钉在手机节点位置
+{
+  const phoneX = 5;
+  const phoneZ = 3;
+  const samples: Sample[] = [
+    { id: 1, tsMs: 1, nodeId: 'pc', bssid: 'AA', kind: 'rssi', dbm: -58, x: 0, z: 0 },
+    { id: 2, tsMs: 2, nodeId: 'm1', bssid: null, kind: 'proxy', dbm: -30, x: phoneX, z: phoneZ },
+    { id: 3, tsMs: 3, nodeId: 'm1', bssid: null, kind: 'proxy', dbm: -31, x: phoneX + 0.5, z: phoneZ },
+  ];
+  const nodes: Snapshot['nodes'] = [
+    {
+      id: 'pc', name: 'PC', kind: 'pc', x: 0, z: 0, online: true, color: '#ffd166',
+      lastSeenMs: 1, sampleCount: 1, dbm: -58, native: true, rttMs: null, jitterMs: null, downMbps: null,
+    },
+    {
+      id: 'm1', name: '手机', kind: 'mobile', x: phoneX, z: phoneZ, online: true, color: '#4fc3f7',
+      lastSeenMs: 3, sampleCount: 2, dbm: -30, native: false, rttMs: 8, jitterMs: 1, downMbps: 80,
+    },
+  ];
+  const snap = baseSnap(samples, nodes, 'AA');
+  snap.buildMode = 'collab';
+  const f = buildField(snap);
+  const dist = Math.hypot(f.source!.x - phoneX, f.source!.z - phoneZ);
+  console.log(
+    `[source-separation] mode=${f.mode} source=(${f.source!.x.toFixed(2)},${f.source!.z.toFixed(2)}) distToPhone=${dist.toFixed(2)}m`,
+  );
+  if (dist < 1.0) throw new Error('WiFi source collapsed onto phone position');
+}
+
 console.log('FIELD QA OK');

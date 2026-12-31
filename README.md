@@ -1,6 +1,6 @@
 # WiFiScope 3D · 无户型 3D 无线信号场
 
-把 WiFi 信号强弱、链路遮挡与多设备协同采样画进三维空间的桌面软件：**Rust + CPUI + Vite + Three.js**（v2.5.1）。
+把 WiFi 信号强弱、链路遮挡与多设备协同采样画进三维空间的桌面软件：**Rust + CPUI + Vite + Three.js**（v2.5.2）。
 
 界面提供两种明确的构建方式（3D 左上角与左侧栏均可切换）：
 
@@ -77,7 +77,7 @@ cargo run
 
 ```powershell
 pwsh -File scripts\build.ps1
-# 产物：dist\WiFiScope\wifi-scope.exe、README.md 与 dist\WiFiScope-2.5.1-win64.zip
+# 产物：dist\WiFiScope\wifi-scope.exe、README.md 与 dist\WiFiScope-2.5.2-win64.zip
 ```
 
 也可以直接运行发布包：`dist\WiFiScope\wifi-scope.exe`（运行数据写入 exe 同级 `data\`，不写 C 盘）。
@@ -114,7 +114,7 @@ wifi-scope --help               帮助
 - **采样与去重**：PC 原生样本 `kind="rssi"`，手机代理样本 `kind="proxy"`；同一 `(节点, 类型, BSSID, 0.5 m 栅格)` 只保留最新一条，参与建图的站点上限 320、队列上限 900。
 - **单点径向**：`dbm(x,z) = anchor − 30·log10(max(d, 0.8)/d0)`，`d0 = clamp(10^((−30 − anchor)/30), 1.5, 28)`；源点 = 锚点沿 BSSID 哈希角偏移 `d0` 的位置（明确标注为估算/非预设位置）。
 - **多站位 IDW**：`w = 1 / (d² + 0.55)²`；网格 `72×72`，包围盒 = 站点 + 节点外扩 4 m、最小半宽 10 m、最大 52 m。
-- **源点估算**：最强 8 dB 窗口内站点按功率比 `10^((dbm − max)/10)` 加权质心，无任何预设 AP 位置。
+- **源点估算**：只使用 PC 原生 RSSI 样本（手机代理 dBm 只是链路质量且会被整体抬高，不参与 AP 定位）；原生站位 ≥2 个时取最强 8 dB 窗口内站点按功率比 `10^((dbm − max)/10)` 加权质心，只有 1 个原生站位时按 RSSI 测距 + 方位角估算放在站位外侧，不落在任何节点上，无任何预设 AP 位置。v2.5.2 修复协同模式下手机代理样本使 WiFi 源点与手机节点重合的问题。
 - **自由空间标定**：`C = median(dbm + 25·log10(d))`，`expected = C − 25·log10(d)`，`anomaly = expected − dbm`；梯度为中心差分。
 - **遮挡体识别**：候选需 `nearestDist ≤ 1.35 m`（有实测站位支撑）、`anomaly ≥ max(6.5, 中位残差 + 3)`、`grad ≥ 1.1 dB/m` 且不在场最弱边缘；4 邻域连通分量（≥3 格且 ≤有效格 30%）→ PCA 主轴：`length = clamp(3.4·√λ1, 1.4, 9.5)`、`thickness = clamp(3.4·√max(λ2, 0.015), 0.28, 1.6)`、`lossDb = clamp(meanAnomaly, 3, 24)`；最多保留 6 段（按 `lossDb × cells` 排序）。
 - **多源联合遮挡**：原生样本按 BSSID 分组、按 0.5 m 栅格去重（每 AP 最多 90 站位）；每个 ≥2 站位的 AP 在共享网格上独立计算源点、`C`、IDW 场、残差与梯度；候选为 `nearestDist ≤ 1.35`、`anomaly ≥ max(6.0, 中位残差+2.5)`、`grad ≥ 0.9 dB/m`；同一格被 ≥2 个 AP 判为候选时累计，共识条件为 `support ≥ 2`、残差均值 ≥ 4.5 dB、梯度均值 ≥ 0.85 dB/m；连通域（≥3 格）PCA 成带 `sources` 计数的遮挡体；与单源结果中心距 + 方向相近时合并取较大损耗/来源数；最多 6 段，多源加权 `1 + 0.35·(sources−1)`。单节点模式不融合。详见 [docs/PROPAGATION.md](docs/PROPAGATION.md)。

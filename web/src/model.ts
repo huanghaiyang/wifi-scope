@@ -436,28 +436,47 @@ export function buildField(snap: Snapshot): FieldGrid {
   const dx = (2 * halfX) / n;
   const dz = (2 * halfZ) / n;
 
-  // 估算 AP 源点：强信号采样点的加权质心（无任何预设位置）
-  const sorted = [...sites].sort((a, b) => b.dbm - a.dbm);
-  const maxDbm = sorted[0].dbm;
-  // 仅取最强 8 dB 窗口内的站点做加权质心（按功率比加权），避免把较弱的远端站位拉向源点
-  const top = sorted
-    .filter((s) => s.dbm >= maxDbm - 8)
-    .slice(0, Math.max(2, Math.ceil(sorted.length * 0.25)));
-  let sw = 0;
-  let sx = 0;
-  let sz = 0;
-  for (const s of top) {
-    const w = Math.max(0.06, Math.pow(10, (s.dbm - maxDbm) / 10));
-    sw += w;
-    sx += s.x * w;
-    sz += s.z * w;
+  // 估算 AP 源点：只使用 PC 原生 RSSI 样本（手机代理 dBm 只是链路质量，且会被整体抬高，
+  // 混入后会让最强窗口只剩手机样本，把 WiFi 源点错误地钉在手机节点位置上）。
+  // 有 ≥2 个原生站位时用最强 8 dB 窗口加权质心；只有一个原生站位（或没有原生样本）时，
+  // 按 RSSI 测距 + 自动方位放在站位外侧，避免源点与节点重合。
+  const nativeSites = sites.filter((s) => s.kind === 'rssi');
+  const estSites = nativeSites.length > 0 ? nativeSites : sites;
+  const estPos = new Set(estSites.map((s) => `${Math.round(s.x * 2)}|${Math.round(s.z * 2)}`));
+  let source: FieldSource;
+  if (estPos.size < 2) {
+    const anchor = estSites.reduce((best, s) => (s.dbm > best.dbm ? s : best), estSites[0]);
+    const d = rangeFromRssi(anchor.dbm);
+    const ang = hashAngle(bssid ?? '00:00:00:00:00:00');
+    source = {
+      x: anchor.x + Math.cos(ang) * d,
+      z: anchor.z + Math.sin(ang) * d,
+      dbm: anchor.dbm,
+      estimated: true,
+    };
+  } else {
+    const sorted = [...estSites].sort((a, b) => b.dbm - a.dbm);
+    const maxDbm = sorted[0].dbm;
+    // 仅取最强 8 dB 窗口内的站点做加权质心（按功率比加权），避免把较弱的远端站位拉向源点
+    const top = sorted
+      .filter((s) => s.dbm >= maxDbm - 8)
+      .slice(0, Math.max(2, Math.ceil(sorted.length * 0.25)));
+    let sw = 0;
+    let sx = 0;
+    let sz = 0;
+    for (const s of top) {
+      const w = Math.max(0.06, Math.pow(10, (s.dbm - maxDbm) / 10));
+      sw += w;
+      sx += s.x * w;
+      sz += s.z * w;
+    }
+    source = {
+      x: sw > 0 ? sx / sw : estSites[0].x,
+      z: sw > 0 ? sz / sw : estSites[0].z,
+      dbm: maxDbm,
+      estimated: true,
+    };
   }
-  const source: FieldSource = {
-    x: sw > 0 ? sx / sw : sites[0].x,
-    z: sw > 0 ? sz / sw : sites[0].z,
-    dbm: maxDbm,
-    estimated: true,
-  };
   field.source = source;
 
   // 自由空间参考标定：C = median(dbm + 25·log10(d))

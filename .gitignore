@@ -1,0 +1,23 @@
+# Rust build outputs
+/target/
+
+# Runtime data / local temp / caches (never commit)
+/.runtime/
+/.npm-cache/
+*.log
+
+# Frontend dependencies & build output
+/web/node_modules/
+/web/dist/
+
+# Release packages (build artifacts)
+/dist/
+
+# Editor / OS / local env
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+.env
+.env.*

@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#050b14" />
+    <title>WiFiScope 3D · 手机协同采样节点</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230b1c2d'/%3E%3Ccircle cx='32' cy='40' r='6' fill='%23a993ff'/%3E%3Cpath d='M18 31a20 20 0 0 1 28 0M12 23a29 29 0 0 1 40 0' fill='none' stroke='%23a993ff' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <div id="mobileApp">
+      <header class="m-header">
+        <div class="m-brand">
+          <span class="m-logo"></span>
+          <div>
+            <div class="m-title">WiFiScope 3D</div>
+            <div class="m-sub">手机浏览器协同采样节点</div>
+          </div>
+        </div>
+        <span class="m-conn" id="connState"><i></i><span id="connText">未加入</span></span>
+      </header>
+
+      <main class="m-main">
+        <!-- 加入页 -->
+        <section id="joinView" class="m-view">
+          <div class="m-card hero-card">
+            <div class="hero-kicker">MULTI-DEVICE SCOPE</div>
+            <h1>用手机一起构建 3D 信号场</h1>
+            <p>
+              不预设房屋户型。每台手机都是移动测量节点：在平面图上拖动你的位置，程序持续测量到 PC
+              的 RTT、抖动与下行吞吐，换算成等效 dBm 后实时汇入 PC 的三维信号场。
+            </p>
+            <label class="m-field">
+              <span>节点名称</span>
+              <input id="nameInput" type="text" maxlength="18" placeholder="例如：客厅的小米手机" autocomplete="off" />
+            </label>
+            <button id="joinBtn" class="m-btn primary" type="button">加入协同建图</button>
+            <div class="m-tip" id="joinTip">
+              请确认手机与 PC 连接同一个 Wi-Fi，并且已用 PC 上显示的局域网地址打开本页。
+            </div>
+          </div>
+          <div class="m-card">
+            <div class="m-card-title">它是怎么工作的？</div>
+            <ol class="m-steps">
+              <li><b>PC 本机</b>用 Windows WLAN API 读取真实 WiFi RSSI，作为原生采样。</li>
+              <li><b>手机浏览器</b>无法直接读取 WiFi RSSI，因此改测到 PC 的链路质量（RTT / 抖动 / 下行），换算成「等效 dBm」。</li>
+              <li><b>多个位置</b>的采样在 PC 端用 IDW 重建空间场，并由衰减残差自动推断遮挡体——没有任何预设房间或墙体。</li>
+            </ol>
+          </div>
+        </section>
+
+        <!-- 采样页 -->
+        <section id="mainView" class="m-view hidden">
+          <div class="m-card signal-card">
+            <div class="signal-top">
+              <div>
+                <div class="hero-kicker">EQUIVALENT SIGNAL</div>
+                <div class="signal-value"><span id="signalValue">--</span><em>等效 dBm</em></div>
+                <div class="signal-grade" id="signalGrade">等待首次采样…</div>
+              </div>
+              <div class="signal-ring" id="signalRing">
+                <svg viewBox="0 0 104 104" aria-hidden="true">
+                  <circle class="s-track" cx="52" cy="52" r="42" />
+                  <circle class="s-arc" id="signalArc" cx="52" cy="52" r="42" />
+                </svg>
+                <span id="signalDot"></span>
+              </div>
+            </div>
+            <div class="signal-metrics">
+              <div><span>RTT</span><b id="mRtt">—</b><i>ms</i></div>
+              <div><span>抖动</span><b id="mJitter">—</b><i>ms</i></div>
+              <div><span>下行</span><b id="mDown">—</b><i>Mbps</i></div>
+              <div><span>采样</span><b id="mCount">0</b><i>次</i></div>
+            </div>
+            <button id="sampleBtn" class="m-btn primary" type="button">暂停采样</button>
+          </div>
+
+          <div class="m-card target-card">
+            <div class="m-card-title"><span>当前建图目标</span><span class="pill" id="modePill">协同模式</span></div>
+            <div class="target-name" id="targetName">PC 尚未扫描 WiFi 热点</div>
+            <div class="target-sub" id="targetSub">等待 PC 端读取本机节点 RSSI；你仍可先采样链路质量。</div>
+          </div>
+
+          <div class="m-card map-card">
+            <div class="m-card-title"><span>协同点位图</span><span class="map-coord" id="mapCoord">(0.0, 0.0) m</span></div>
+            <canvas id="map" width="720" height="720" aria-label="协同点位图"></canvas>
+            <div class="map-legend">
+              <span><i class="lg self"></i>我的位置（可拖动/点击移动）</span>
+              <span><i class="lg node"></i>其它节点</span>
+              <span><i class="lg source"></i>估算源点</span>
+              <span><i class="lg barrier"></i>推断遮挡体</span>
+            </div>
+            <div class="map-hint" id="mapHint">拖动白色圆点或直接点击地图移动你的位置；每移动一步都会自动重新采样。</div>
+            <div class="move-pad" aria-label="微调位置">
+              <button type="button" data-dx="0" data-dz="-1">↑ 前 1m</button>
+              <div>
+                <button type="button" data-dx="-1" data-dz="0">← 左 1m</button>
+                <button type="button" data-dx="1" data-dz="0">右 1m →</button>
+              </div>
+              <button type="button" data-dx="0" data-dz="1">↓ 后 1m</button>
+            </div>
+          </div>
+
+          <div class="m-card">
+            <div class="m-card-title"><span>协同节点</span><span id="rosterCount">1 台在线</span></div>
+            <div id="mobileRoster" class="m-roster"></div>
+          </div>
+
+          <button id="leaveBtn" class="m-btn ghost" type="button">退出协同</button>
+          <div class="m-foot-note">
+            手机端数值为链路质量代理（RTT / 抖动 / 下行），不代表真实 WiFi RSSI；测量只在局域网内发往本机 PC。
+          </div>
+        </section>
+      </main>
+
+      <div id="mToast" class="m-toast"></div>
+    </div>
+    <script type="module" src="/src/mobile.ts"></script>
+  </body>
+</html>

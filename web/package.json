@@ -1,0 +1,22 @@
+{
+  "name": "wifi-scope-web",
+  "private": true,
+  "version": "2.4.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5173",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "preview": "vite preview --host 127.0.0.1 --port 4173"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4",
+    "three": "0.188.0"
+  },
+  "devDependencies": {
+    "@types/qrcode": "^1.5.5",
+    "@types/three": "0.188.0",
+    "typescript": "~5.9.3",
+    "vite": "8.4.6"
+  }
+}

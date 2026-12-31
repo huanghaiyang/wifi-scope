@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <title>WiFiScope 3D · 无户型协同信号场</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230b1c2d'/%3E%3Ccircle cx='32' cy='40' r='6' fill='%233ee6c4'/%3E%3Cpath d='M18 31a20 20 0 0 1 28 0M12 23a29 29 0 0 1 40 0' fill='none' stroke='%233ee6c4' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="scene" aria-label="3D WiFi 信号场"></canvas>
+      <div class="vignette"></div>
+
+      <header class="hud-top">
+        <div class="top-left">
+          <div class="source-card glass">
+            <div class="source-line">
+              <span class="live-dot" id="sourceDot"></span>
+              <span class="source-title" id="sourceTitle">构建方式 ① · 多 WiFi 信号判断</span>
+              <span class="source-chip" id="sourceChip">自动定位 · 0 AP</span>
+            </div>
+            <div class="source-sub" id="sourceSub">正在读取周边 WiFi 强弱…</div>
+          </div>
+          <div class="mode-switch glass" id="modeSwitch" role="tablist" aria-label="构建方式">
+            <button class="mode-btn active" data-mode="multi_ap" type="button" role="tab">
+              <b>1</b> 多 WiFi 信号判断
+            </button>
+            <button class="mode-btn" data-mode="collab" type="button" role="tab">
+              <b>2</b> 多设备协同
+            </button>
+          </div>
+        </div>
+
+        <div class="view-bar glass" role="toolbar" aria-label="视角与协同控制">
+          <button class="view-btn active" data-view="iso" type="button">
+            <svg viewBox="0 0 20 20"><path d="M10 2.5 17 6.5v7L10 17.5 3 13.5v-7L10 2.5Zm0 0v15m7-11-7 4-7-4" /></svg>
+            3D 透视
+          </button>
+          <button class="view-btn" data-view="top" type="button">
+            <svg viewBox="0 0 20 20"><path d="M3 5.5 10 2l7 3.5v9L10 18l-7-3.5v-9Zm0 0L10 9l7-3.5M10 9v9" /></svg>
+            俯视
+          </button>
+          <button class="view-btn" data-view="focus" type="button">
+            <svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="3" /><path d="M10 1.8v3.4M10 14.8v3.4M1.8 10h3.4M14.8 10h3.4" /></svg>
+            聚焦链路
+          </button>
+          <span class="view-sep"></span>
+          <button class="view-btn icon-btn" id="btnOrbit" type="button" title="自动环绕">
+            <svg viewBox="0 0 20 20"><path d="M16.5 10a6.5 6.5 0 1 1-2-4.7M16.5 2.8v3.6h-3.6" /></svg>
+          </button>
+          <button class="view-btn mobile-btn" id="btnMobile" type="button" title="手机浏览器协同建图">
+            <svg viewBox="0 0 20 20"><rect x="5.5" y="2" width="9" height="16" rx="2" /><path d="M9 15.6h2" /></svg>
+            手机协同
+            <span class="badge" id="mobileBadge">0</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="nodes-bar glass" id="nodesBar" aria-label="参与建图的设备节点"></div>
+
+      <aside class="multi-panel glass" id="multiPanel" aria-label="多 WiFi 信号判断">
+        <div class="mp-head">
+          <div>
+            <div class="eyebrow">MODE 1 · AUTO AP LOCALIZATION</div>
+            <div class="mp-title">自动定位 WiFi 信号源 <span id="mpBadge">已定位 0 AP</span></div>
+          </div>
+        </div>
+        <div class="mp-status" id="mpStatus">等待自动扫描：软件会自动侦测并定位周边 WiFi 信号源位置。</div>
+        <div class="mp-list-title"><span>自动定位 WiFi 信号源</span><span id="mpListNote">按信号排序</span></div>
+        <div class="mp-list" id="mpList"></div>
+      </aside>
+
+      <aside class="inspector glass" id="inspector">
+        <div class="panel-head">
+          <div>
+            <div class="eyebrow">FIELD DIAGNOSIS</div>
+            <div class="panel-title">节点链路诊断</div>
+          </div>
+          <span class="hit-chip" id="hitChip">无推断遮挡</span>
+        </div>
+
+        <div class="ap-identity">
+          <div class="ap-avatar" id="apAvatar">PC</div>
+          <div class="ap-text">
+            <div class="ap-name" id="apName">本机 WiFi 节点</div>
+            <div class="ap-meta" id="apMeta">原生 RSSI · Windows WLAN</div>
+          </div>
+        </div>
+
+        <div class="gauge-row">
+          <div class="gauge">
+            <svg viewBox="0 0 120 120" aria-hidden="true">
+              <circle class="gauge-track" cx="60" cy="60" r="49" />
+              <circle class="gauge-ticks" cx="60" cy="60" r="55" />
+              <circle class="gauge-arc" id="gaugeArc" cx="60" cy="60" r="49" />
+            </svg>
+            <div class="gauge-center">
+              <div class="gauge-value" id="gaugeValue">--</div>
+              <div class="gauge-unit" id="gaugeUnit">dBm</div>
+            </div>
+          </div>
+          <div class="gauge-side">
+            <div class="grade-badge" id="gradeBadge">等待采样</div>
+            <div class="grade-desc" id="gradeDesc">点击左侧扫描，或让手机扫码加入协同建图</div>
+            <div class="meter">
+              <div class="meter-fill" id="meterFill"></div>
+            </div>
+            <div class="meter-scale"><span>微弱</span><span>极佳</span></div>
+          </div>
+        </div>
+
+        <div class="metrics">
+          <div class="metric">
+            <div class="metric-label">到估算源点</div>
+            <div class="metric-value" id="metricDistance">—</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">推断遮挡损耗</div>
+            <div class="metric-value" id="metricLoss">—</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">速率 / 下行</div>
+            <div class="metric-value" id="metricThroughput">—</div>
+            <div class="metric-note" id="metricThroughputNote">等待采样</div>
+          </div>
+        </div>
+
+        <div class="section-title"><span>链路事件</span><span class="section-note">估算源点 → 节点</span></div>
+        <div class="path-list" id="pathList"></div>
+
+        <div class="verdict" id="verdict">
+          <div class="verdict-head">
+            <span class="verdict-icon" id="verdictIcon">…</span>
+            <span class="verdict-title" id="verdictTitle">等待采样</span>
+          </div>
+          <div class="verdict-desc" id="verdictDesc"></div>
+        </div>
+
+        <div class="panel-foot">
+          <div id="modelNote">无预设户型 · IDW 场重建 + 衰减残差推断遮挡</div>
+          <div id="dataNote">等待采样</div>
+        </div>
+      </aside>
+
+      <aside class="mobile-panel glass hidden" id="mobilePanel" aria-label="手机浏览器协同建图">
+        <div class="panel-head">
+          <div>
+            <div class="eyebrow">MULTI-DEVICE MESH</div>
+            <div class="panel-title">手机浏览器协同建图</div>
+          </div>
+          <button class="icon-close" id="btnCloseMobile" type="button" title="收起">×</button>
+        </div>
+        <div class="qr-wrap">
+          <img id="qrImg" alt="手机协同二维码" width="196" height="196" />
+          <div class="qr-fallback" id="qrFallback">等待局域网地址…</div>
+        </div>
+        <div class="mobile-url" id="mobileUrl">—</div>
+        <div class="mobile-url-alt" id="mobileUrlAlt"></div>
+        <div class="mobile-howto">
+          <div><b>1</b> 手机连接与电脑相同的 Wi-Fi（同一局域网）</div>
+          <div><b>2</b> 扫码或输入上方地址，打开手机协作页</div>
+          <div><b>3</b> 在手机上拖动自己的位置点并开启采样：每台手机都会成为一个移动测量节点，PC 实时汇聚成 3D 信号场</div>
+        </div>
+        <div class="roster-title"><span>协同节点</span><span id="rosterCount">0 台在线</span></div>
+        <div class="roster" id="mobileRoster"></div>
+        <div class="mobile-disclaimer">
+          浏览器无法读取手机的真实 WiFi RSSI；手机端通过到本机的 RTT / 抖动 / 下行吞吐换算成「等效 dBm」参与建图，作为链路质量代理层。PC 本机节点仍使用 Windows WLAN API 的真实 RSSI。
+        </div>
+      </aside>
+
+      <div class="hud-bottom">
+        <div class="hint glass">
+          <span class="mouse-ico">
+            <svg viewBox="0 0 20 20"><rect x="5.5" y="2.5" width="9" height="15" rx="4.5" /><path d="M10 5.2v3.2" /></svg>
+          </span>
+          拖拽旋转 <i></i> 滚轮缩放 <i></i> 右键平移 <i></i> 自动扫描并定位 WiFi 源 <i></i> 点上方节点切换诊断
+        </div>
+        <div class="legend glass">
+          <div class="legend-title">场强 <span>原生 / 等效 dBm</span></div>
+          <div class="legend-bar"></div>
+          <div class="legend-ticks">
+            <span>-90</span><span>-80</span><span>-70</span><span>-60</span><span>-50</span><span>-40</span>
+          </div>
+          <div class="legend-extra"><b class="sw-barrier"></b> 推断遮挡体（信号残差自动识别） · <b class="sw-barrier multi"></b> 多 WiFi 源共识遮挡</div>
+        </div>
+      </div>
+
+      <div class="loading" id="loading">
+        <div class="loading-ring"></div>
+        <div class="loading-text">正在构建三维信号场…</div>
+      </div>
+
+      <div class="empty hidden" id="emptyState">
+        <div class="empty-card glass">
+          <div class="empty-icon">
+            <svg viewBox="0 0 48 48"><path d="M8 20a24 24 0 0 1 32 0M13 27a17 17 0 0 1 22 0M19 34a8 8 0 0 1 10 0" /><circle cx="24" cy="39" r="2.6" /></svg>
+          </div>
+          <div class="empty-title" id="emptyTitle">等待第一次 WiFi 扫描</div>
+          <div class="empty-desc" id="emptyDesc">无预设户型：扫描后用本机 RSSI 生成径向场；手机浏览器扫码加入并从多个位置采样，3D 场与推断遮挡体将实时自动构建。</div>
+          <div class="empty-actions" id="emptyActions"></div>
+        </div>
+      </div>
+
+      <div class="toast" id="toast"></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
